@@ -40,7 +40,7 @@ dependencies = [
 
     # Cloud SDKs (optional — graceful degrade if absent)
     "anthropic>=0.50,<1.0",
-    "openai>=1.60,<3.0",
+    "openai>=1.60,<4.0",
 
     # System stats
     "psutil>=6.0,<7.0",
