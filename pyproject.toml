@@ -108,7 +108,7 @@ vector-cache = [
     "requests>=2.33.0",
     "urllib3>=2.6.3",
 ]
-cuda128 = ["torch==2.7.0", "torchvision", "torchaudio"]
+cuda128 = ["torch==2.16.0", "torchvision", "torchaudio"]
 cuda-nightly = []  # user installs manually; just documents the path
 tts = [
     "kokoro>=0.9,<1.0",
