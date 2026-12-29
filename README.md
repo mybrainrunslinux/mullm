@@ -456,4 +456,10 @@ muLLM is developed and stewarded by **0101 Technology LLC** (Oregon, USA). See [
 [muLLM 1.1 development scope](docs/MULLM_1_1_PLAN.md) covers model maintenance,
 existing tool and mode interoperability, small-model routing, and worker recovery.
 
+1.1 development guides: [capability discovery](docs/CAPABILITY_DISCOVERY.md) ·
+[WebMCP](docs/WEBMCP.md) · [repository instructions and skills](docs/REPOSITORY_GUIDANCE.md) ·
+[voice models and controls](docs/VOICE.md) · [household queueing](docs/QUEUEING.md) ·
+[offline classifier comparison](docs/CLASSIFIER_EVALUATION.md) ·
+[platform and dependency evidence](docs/PLATFORM_EVIDENCE.md).
+
 Software Factory: `mullm --factory factory.toml`; [configuration and acceptance gates](docs/SOFTWARE_FACTORY.md).

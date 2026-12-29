@@ -5,6 +5,12 @@
 
 muLLM is a four-tier LLM routing system that achieves **96.4% cost reduction** over a blended cloud baseline by resolving the majority of real-world queries at zero marginal cost before invoking any neural model.
 
+That figure and the timings below describe the research baseline, not a guarantee
+for every installation. For current runtime behavior use [ARCHITECTURE.md](ARCHITECTURE.md),
+[model configuration](docs/MODELS.md), and [platform evidence](docs/PLATFORM_EVIDENCE.md).
+muLLM already includes a large tool collection, orchestrate mode, and Software
+Factory; extend their existing controls before proposing another execution system.
+
 ---
 
 ## Core Principle
@@ -46,19 +52,23 @@ User Query
 A Python `Counter` answers "How many r's in strawberry?" in 4ms with zero hallucination risk.
 
 ### Tier 1 — Semantic Cache (~14ms, $0.00)
-ChromaDB vector store, cosine similarity threshold 0.98.  
+Pluggable semantic cache (SQLite by default; optional vector backends), similarity threshold 0.98.
 **ELO-cache semantics**: entries are only displaced by demonstrably better answers from escalation events — the cache converges toward best-ever answers over time.  
 Organic cache hit rate: 55–70%.
 
 ### Tier 2 — Local Inference (~5s, $0.00)
-Ollama backend with **qwen3-coder:30b** (MoE, ~3B active parameters, ~20GB VRAM at Q4_K_M).  
-DeBERTa-v3-small classifies intent (CODE, RESEARCH, CREATIVE, CONVERSATION, DEPLOY, NOTE, LOOKUP, VISION) and complexity (1–5). CPU-only, 14ms, 44MB.  
-Hardware requirement: ≥24GB VRAM GPU. Degrades gracefully to Tier 3 on CPU-only.
+Configured local backend/model; see `router/config.py` and `router/backends/`.
+Classifier choices include lightweight rules, DeBERTa/ONNX and local decision
+adapters. Exact arithmetic and authorization remain deterministic. Hardware
+requirements depend on the selected model and runner. Automatic cloud escalation
+requires permission; unavailable local inference does not inherently authorize spending.
 
 ### Tier 3 — Cloud API (~2–3s, $0.001–$0.15/query)
-Anthropic (claude-haiku-4-5, claude-sonnet-4-6), OpenAI (gpt-4o-mini, gpt-4o), Google (gemini-1.5-flash, gemini-1.5-pro).  
-Hard spend limits at $7/$10/$50 session thresholds.  
-OpenAI-compatible `/v1/chat/completions` endpoint for drop-in compatibility.
+Anthropic, OpenAI, Google and additional configured providers. Current IDs,
+pricing assumptions and qualification limits live in [MODELS.md](docs/MODELS.md).
+Paid adapters reserve budget through `router/spend_guard.py`; preserve configured
+limits. The OpenAI-style `/v1/chat/completions` endpoint currently supports text
+completion, not the full OpenAI tool or streaming protocol.
 
 **Routing overhead:** 23µs median — below perceptible latency.
 
@@ -80,7 +90,7 @@ OpenAI-compatible `/v1/chat/completions` endpoint for drop-in compatibility.
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/v1/chat/completions` | POST | Drop-in OpenAI chat endpoint — works with any OpenAI SDK |
+| `/v1/chat/completions` | POST | Text chat compatibility endpoint; see its documented protocol limits |
 | `/v1/models` | GET | List available models |
 | `/rpc` | POST | JSON-RPC 2.0 — methods: `query`, `classify`, `split`, `tools/list`, `tools/call`, `cache.lookup`, `cache.search`, `cache.store`, `budget.status`, `system.info`, `agents.list`, `agents.register` |
 
@@ -101,14 +111,16 @@ mullm --orchestrate BUGS.md --self-update   # allow repo self-modification with 
 Programmatic use:
 ```python
 from router.orchestrator import Orchestrator
-orch = Orchestrator(api_url="https://127.0.0.1:8100")
+orch = Orchestrator()  # uses the configured local server URL
 plan = await orch.plan_from_file("BUGS.md")
 results = await orch.execute(plan)
 ```
 
 ### MCP (Model Context Protocol)
 
-HTTP-based MCP — works with any agent that can make HTTP requests. For Claude Desktop/Cursor, a stdio wrapper is planned.
+HTTP tool facade with five wrappers. Do not claim full MCP transport compliance
+or stdio support from these route names alone. WebMCP is a separate, opt-in browser
+surface documented in [WEBMCP.md](docs/WEBMCP.md).
 
 | Endpoint | Method | Description |
 |---|---|---|
@@ -208,13 +220,26 @@ Default ports: **6856** (mullm service), **8100** (dev server).
 ```bash
 curl -sk -X POST http://127.0.0.1:6856/query \
   -H "Content-Type: application/json" \
-  -d '{"content": "YOUR QUESTION HERE"}'
+  -d '{"content": "YOUR QUESTION HERE", "force_tier": "local", "allow_cloud_escalation": false}'
 ```
-Local 30B model. $0.00. 1–30 seconds. Cloud escalation only if quality gate fails.
+Use the configured server URL and authentication. This explicitly local request
+cannot escalate to paid inference. Reuse a relevant check already performed in
+the session; avoid duplicate model work while the operator is using the GPU.
 
 **Never spend cloud money for questions the local model can answer.** The classifier routes CODE, LOOKUP, and CONVERSATION queries to the free tier 94%+ of the time.
 
 **Bash-as-Truth / Bash-as-Judge:** Evaluation is done by running code, not by asking an LLM. Avoid LLM self-evaluation for correctness checks.
+
+Use conventional commit messages and small reviewable changes. Keep source
+removals recoverable with a patch or Git revert. Do not delete binaries, model
+weights or untracked artifacts as cleanup; explain any necessary binary deletion
+and obtain explicit confirmation first. Keep GPU/browser tests light and prefer
+CPU-only mocked contracts for adapters. Separate measured results from estimates.
+
+The coding harness loads scoped `AGENTS.md` and explicitly selected `SKILL.md`
+content as bounded context with provenance. Skills do not grant permissions or
+execute their scripts automatically. See [repository guidance](docs/REPOSITORY_GUIDANCE.md)
+and the opt-in `mullm-local-review` skill under `.agents/skills/`.
 
 ---
 
@@ -243,9 +268,10 @@ Throughput target: **≥300 tok/s** on port 6856 with 35b-a3b MoE model (vLLM, E
 | `config/toggles.json` | Feature flags |
 | `config/settings.py` | All model pricing + local model config |
 | `router/backends/registry.py` | Backend registry (Ollama, ExLlamaV2, llama.cpp, MLX) |
-| `router/cache.py` | ChromaDB ELO-cache implementation |
+| `router/cache.py` | Semantic cache facade and backend selection |
 | `router/tiers.py` | Tier routing logic |
-| `router/realtime.py` | WebSocket / SSE streaming |
+| `router/realtime.py` | Live weather resolution |
+| `router/inference_queue.py` | Bounded local text admission per server process |
 | `router/module_catalog.py` | Module/page registration |
 | `router/page_registry.py` | Navigation page registry |
 | `router/gamesystems.html` | Game systems catalog UI |
@@ -255,8 +281,8 @@ Throughput target: **≥300 tok/s** on port 6856 with 35b-a3b MoE model (vLLM, E
 
 ## Invariants That Must Not Break
 
-1. Cloud API calls must NEVER happen by default in tests — gate them behind `--grep @spend`
-2. Hard spend limits ($7/$10/$50) must always be enforced
+1. Cloud API calls must NEVER happen by default in tests; require explicit spending authorization and opt-in test selection
+2. Configured spend limits must always be enforced; reserve before paid dispatch
 3. Tier 0 patterns must be deterministic — no LLM calls for arithmetic, capitals, etc.
 4. Cache cosine threshold must remain at 0.98 (lower = false hits)
 5. The `/query` endpoint must respond in <30s under any load
