@@ -1,5 +1,10 @@
 # Models and classifier configuration
 
+The 1.1 development branch includes an [offline classifier comparison](CLASSIFIER_EVALUATION.md)
+for explicitly recorded baseline/candidate predictions, grouped split checks,
+abstention, critical misroutes and observed versus estimated measurements. It
+does not load models or promote a candidate.
+
 Catalog rechecked against first-party documentation on **2026-11-05**.
 Release verification made two small paid calls: GPT-6 Astra and Claude Fable 5.1
 both returned visible READY responses under their requested model IDs. Reported

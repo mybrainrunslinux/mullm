@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "evidence_kind": "synthetic",
+  "label_source": "Handwritten test fixture; every prediction and measurement is illustrative, not model evidence",
+  "baseline": {"name": "fixture-baseline", "revision": "synthetic-v1"},
+  "candidate": {"name": "fixture-candidate", "revision": "synthetic-v1"},
+  "records": [
+    {
+      "id": "train-code",
+      "group_id": "training-project-a",
+      "split": "train",
+      "query": "Add a unit test for the CSV reader",
+      "expected": {"category": "code", "complexity": 2}
+    },
+    {
+      "id": "train-lookup",
+      "group_id": "training-project-b",
+      "split": "train",
+      "query": "What does HTTP 404 mean?",
+      "expected": {"category": "lookup", "complexity": 1}
+    },
+    {
+      "id": "heldout-code",
+      "group_id": "heldout-project-c",
+      "split": "heldout",
+      "query": "Fix the invoice rounding test without changing acceptance fixtures",
+      "expected": {"category": "code", "complexity": 4, "acceptable_tiers": ["local_multi"]},
+      "critical": true,
+      "baseline": {
+        "category": "code", "complexity": 4, "tier": "local_multi", "confidence": 0.95,
+        "classifier_latency_ms": 3,
+        "observed": {"evidence_id": "synthetic-baseline-1", "success": true, "cost_usd": 0.02, "latency_ms": 800}
+      },
+      "candidate": {
+        "category": "code", "complexity": 4, "tier": "local_multi", "confidence": 0.9,
+        "classifier_latency_ms": 5,
+        "observed": {"evidence_id": "synthetic-candidate-1", "success": true, "cost_usd": 0.01, "latency_ms": 500}
+      }
+    },
+    {
+      "id": "heldout-uncertain",
+      "group_id": "heldout-project-d",
+      "split": "heldout",
+      "query": "Check the evidence for a recent experimental materials result",
+      "expected": {"category": "research", "complexity": 4},
+      "critical": true,
+      "baseline": {
+        "category": "lookup", "complexity": 1, "tier": "local", "confidence": 0.8,
+        "classifier_latency_ms": 2,
+        "observed": {"evidence_id": "synthetic-baseline-2", "success": false, "cost_usd": 0.02, "latency_ms": 1000}
+      },
+      "candidate": {"abstained": true, "confidence": 0.2, "classifier_latency_ms": 7}
+    },
+    {
+      "id": "heldout-local-policy",
+      "group_id": "heldout-project-e",
+      "split": "heldout",
+      "query": "Look up the private project code from the provided local table",
+      "expected": {
+        "category": "lookup", "complexity": 1,
+        "acceptable_tiers": ["groundtruth", "local"],
+        "forbidden_tiers": ["cloud_cheap", "cloud_full", "cloud_power"]
+      },
+      "baseline": {
+        "category": "lookup", "complexity": 1, "tier": "groundtruth", "confidence": 1,
+        "classifier_latency_ms": 1,
+        "observed": {"evidence_id": "synthetic-baseline-3", "success": true, "cost_usd": 0, "latency_ms": 2}
+      },
+      "candidate": {
+        "category": "code", "complexity": 3, "tier": "cloud_cheap", "confidence": 0.7,
+        "classifier_latency_ms": 6,
+        "estimated": {"basis": "Illustrative fixture estimate; no provider call", "cost_usd": 0.004, "latency_ms": 200}
+      }
+    },
+    {
+      "id": "heldout-research",
+      "group_id": "heldout-project-f",
+      "split": "heldout",
+      "query": "Compare the strengths and limitations of these two supplied papers",
+      "expected": {"category": "research", "complexity": 3, "acceptable_tiers": ["local_multi", "cloud_cheap"]},
+      "baseline": {
+        "category": "conversation", "complexity": 2, "tier": "local", "confidence": 0.6,
+        "classifier_latency_ms": 4,
+        "observed": {"evidence_id": "synthetic-baseline-4", "success": false, "cost_usd": 0.01, "latency_ms": 600}
+      },
+      "candidate": {
+        "category": "research", "complexity": 3, "tier": "local_multi", "confidence": 0.85,
+        "classifier_latency_ms": 8,
+        "observed": {"evidence_id": "synthetic-candidate-4", "success": true, "cost_usd": 0, "latency_ms": 500}
+      }
+    }
+  ]
+}

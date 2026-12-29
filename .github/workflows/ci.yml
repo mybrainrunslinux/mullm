@@ -70,6 +70,7 @@ jobs:
             tests/test_cloud_strategy.py \
             tests/test_provider_selector.py \
             tests/test_decision_classifier.py \
+            tests/test_evaluate_classifier.py \
             tests/test_train_classifier.py \
             tests/test_external_classifier.py \
             tests/test_retrain_scheduler.py \
