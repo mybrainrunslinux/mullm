@@ -5,10 +5,53 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Group routine maintenance only. Major upgrades remain individual PRs.
+    # These rules do not enable automatic security updates. If enabled later,
+    # security updates remain separate from these version-update groups.
     groups:
+      python-opentelemetry:
+        applies-to: version-updates
+        patterns:
+          - "opentelemetry-*"
+        update-types: [minor, patch]
+      python-cuda:
+        applies-to: version-updates
+        patterns:
+          - "torch"
+          - "torchvision"
+          - "torchaudio"
+        update-types: [minor, patch]
+      python-ml:
+        applies-to: version-updates
+        patterns:
+          - "transformers"
+          - "sentence-transformers"
+          - "pynvml"
+          - "chromadb"
+          - "kokoro"
+          - "soundfile"
+          - "imageio-ffmpeg"
+        update-types: [minor, patch]
+      python-tooling:
+        applies-to: version-updates
+        patterns:
+          - "pytest*"
+          - "ruff"
+          - "playwright"
+          - "bandit"
+          - "pip-audit"
+        update-types: [minor, patch]
+      # Dependabot uses the first matching group; keep this catch-all last.
       python-runtime:
+        applies-to: version-updates
         patterns:
           - "*"
+        # Keep the tracked Pillow fix in its own PR. This only excludes it
+        # from the maintenance group, not from updates or security audits.
+        exclude-patterns:
+          - "pillow"
+          - "Pillow"
+        update-types: [minor, patch]
 
   - package-ecosystem: github-actions
     directory: /

@@ -1,0 +1,46 @@
+name: Pillow release follow-up
+
+on:
+  schedule:
+    # One check at 09:17 PST on January 3. The script expires after 2027.
+    - cron: "17 17 3 1 *"
+  workflow_dispatch:
+    inputs:
+      post_reminder:
+        description: "Post the reminder (only on January 3, 2027)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: pillow-release-followup
+  cancel-in-progress: false
+
+jobs:
+  remind:
+    if: github.repository == 'mybrainrunslinux/mullm'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install reminder dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pillow-followup-venv"
+          "$RUNNER_TEMP/pillow-followup-venv/bin/python" -m pip install -c constraints.txt -r requirements-maintenance.txt
+
+      - name: Check Pillow release and remind the issue owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POST_REMINDER: ${{ github.event_name == 'schedule' || inputs.post_reminder }}
+        run: |
+          if [[ "$POST_REMINDER" == "true" ]]; then
+            "$RUNNER_TEMP/pillow-followup-venv/bin/python" scripts/pillow-followup.py --post
+          else
+            "$RUNNER_TEMP/pillow-followup-venv/bin/python" scripts/pillow-followup.py
+          fi
