@@ -29,6 +29,8 @@ async def test_module_install_endpoint_records_opt_in_job(tmp_path, monkeypatch)
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(studio_installer, "STUDIO_ROOT", tmp_path / "studio")
+    monkeypatch.delenv("MULLM_STUDIO_MANIFEST_URL", raising=False)
+    monkeypatch.setattr(studio_installer, "install_tts_deps", lambda: {"test_fixture": True})
 
     payload = await module_install_create("studio")
 
@@ -36,3 +38,4 @@ async def test_module_install_endpoint_records_opt_in_job(tmp_path, monkeypatch)
     assert payload["status"] == "done"
     assert payload["result"]["module"] == "studio"
     assert payload["result"]["profile_count"] >= 3
+    assert payload["result"]["tts"] == {"test_fixture": True}

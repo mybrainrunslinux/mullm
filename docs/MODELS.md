@@ -1,5 +1,10 @@
 # Models and classifier configuration
 
+The 1.1 development branch includes an [offline classifier comparison](CLASSIFIER_EVALUATION.md)
+for explicitly recorded baseline/candidate predictions, grouped split checks,
+abstention, critical misroutes and observed versus estimated measurements. It
+does not load models or promote a candidate.
+
 Catalog rechecked against first-party documentation on **2026-11-05**.
 Release verification made two small paid calls: GPT-6 Astra and Claude Fable 5.1
 both returned visible READY responses under their requested model IDs. Reported
@@ -12,7 +17,7 @@ model overrides remain valid; new defaults apply when no override is supplied.
 | --- | --- | --- | --- |
 | OpenAI | `gpt-6-luna` | `gpt-6.1-sol` | `gpt-6-astra` |
 | Anthropic | `claude-haiku-5-5` | `claude-sonnet-5-5` | `claude-opus-5-5` |
-| Google | `gemini-3.5-flash-lite` | `gemini-3.8-flash` | `gemini-4-argon` |
+| Google | `gemini-3.5-flash-lite` | `gemini-3.8-flash` | `gemini-4-carbon` |
 | DeepSeek | `deepseek-flash` | `deepseek-v4-pro` | `deepseek-v4-pro` |
 | Z.AI | `glm-5.3-flash` | `glm-5.3` | `glm-5.3` |
 | Cerebras | `gpt-oss-120b` | `gpt-oss-120b` | `gpt-oss-120b` |
@@ -39,14 +44,64 @@ Pricing assumes standard service; cache write/read accounting, fast modes,
 regional premiums, and tool fees still need dedicated accounting before use.
 See [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing).
 
+### Explicit model additions — December 28, 2026
+
+The 1.1 catalog and Chat picker add these standard text options:
+
+| Model | Input / output USD per million tokens | Text transport |
+| --- | --- | --- |
+| [`gpt-6.3-astra`](https://developers.openai.com/api/docs/models/gpt-6.3-astra) | $8 / $40 | Responses |
+| [`gpt-6.2-sol`](https://developers.openai.com/api/docs/models/gpt-6.2-sol) | $2 / $10 | Responses |
+| [`claude-sonnet-5-6`](https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide) | $2 / $10 | Messages |
+| [`claude-opus-5-6`](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide) | $4 / $20 | Messages |
+
+These additions retain working defaults and explicit operator choices. Select a
+model in Chat, use `model_override` with an explicit cloud tier, or set the
+appropriate `MULLM_CLOUD_*_MODEL_*` variable. No Sol 6.3 ID was verified. No SDK
+version, request deadline, token limit, or automatic paid fallback was changed.
+
+Existing adapters omit unsupported sampling parameters and preserve the requested
+output allowance. Astra and Sol retain long-context surcharges above 272,000
+input tokens. Claude 5.6 thinking is always enabled by the provider; its billed
+output includes reasoning and a small allowance may leave no visible answer.
+The adapter collects all public text blocks without exposing thinking blocks.
+
+Opus 5.6 is a [Covered Model](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements):
+it requires 30-day retention or provider-approved ZDR eligibility. Review your
+account/workspace terms before selecting it. muLLM does not change retention
+settings, claim ZDR eligibility, or switch the power default to this model.
+The picker labels this requirement and the pricing catalog exposes its source.
+
+Validation covers mocked SDK/raw-HTTP text payloads and standard token accounting.
+It does **not** certify account access, real latency, tool conversations, new
+multimodal features, cache fees, or live model quality. The earlier November paid
+checks above do not qualify these December additions. No paid calls were made.
+
+### Google retirement update — December 28, 2026
+
+Google has retired `gemini-4-argon` for new projects; existing projects are
+redirected to Carbon. The Google power default and `gemini-pro` alias now use
+`gemini-4-carbon`. Standard text rates remain $4/$20 per million input/output
+tokens. `gemini-4-neon` is also registered at $3/$15 and selectable in Chat.
+To use Neon for the power tier, set
+`MULLM_CLOUD_POWER_MODEL_GOOGLE=gemini-4-neon`.
+[Google migration guide](https://aistudio.google.com/docs/whats-new-gemini-4-carbon#migrate-from-gemini-4-argon),
+[Neon model and pricing](https://aistudio.google.com/docs/models/gemini-4-neon).
+
+Review saved `.env`/TOML model overrides: explicit old values are preserved.
+Argon remains in the pricing catalog for historical records, including its
+expired introductory rate. Carbon uses the existing GenerateContent transport;
+this update does not raise output limits or the 29-second query deadline.
+Longer Carbon reasoning may need the planned asynchronous job path. Validation
+uses mocked transport and accounting tests, not paid live model calls.
+
 ### Other provider changes
 
 - Google: the `google` extra now installs `google-genai`, matching the code's
-  imports. [Current models](https://ai.google.dev/gemini-api/docs/models) include
-  Argon; the previous 3.1 Pro preview is no longer the power default.
+  imports. The December update above replaces the retired Argon default.
   [Pricing](https://ai.google.dev/gemini-api/docs/pricing) changes automatically
-  in cost accounting: Argon $2/$10 per million input/output tokens until
-  December 1, then $4/$20; Flash 3.8 $0.75/$3.75 until January 1, then $1.50/$7.50.
+  in cost accounting for Flash 3.8: $0.75/$3.75 per million input/output tokens
+  until January 1, then $1.50/$7.50.
   Reasoning tokens count toward output charges. The 29-second query deadline
   remains in force; long reasoning jobs may time out.
 - DeepSeek: use `deepseek-flash`, currently V4.1 Flash 1017. The old V4 Flash ID

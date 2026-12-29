@@ -24,6 +24,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from router.prompt_context import BoundedPrompt, bounded_prompt
+from router.repo_guidance import GuidanceBundle, GuidanceError, RepositoryGuidance
+
 try:
     import structlog
 
@@ -168,6 +171,7 @@ class Orchestrator:
         verify_cmd: str = "",
         max_retries: int = 2,
         task_timeout: int = 600,
+        skills: list[str] | None = None,
     ):
         from router.config import local_server_url
         self.api_url = (api_url or local_server_url()).rstrip("/")
@@ -178,6 +182,8 @@ class Orchestrator:
         self.task_timeout = task_timeout
         self.file_index: list[FileInfo] = []
         self.project_context: str = ""
+        self.skills = tuple(skills or ())
+        self._repository_guidance: RepositoryGuidance | None = None
         self._session_id = f"orch-{int(time.time())}"
 
     # ── File Indexer ──────────────────────────────────────────
@@ -267,6 +273,125 @@ class Orchestrator:
             return self.project_context
         # Local: short summary only
         return self.project_context[:1500] if self.project_context else ""
+
+    def guidance_for_task(self, task: Task, target_file: str = "") -> GuidanceBundle:
+        """Keep scoped instructions separate from truncated legacy project summaries."""
+        if self._repository_guidance is None:
+            self._repository_guidance = RepositoryGuidance(self.repo_root)
+        targets = task.target_files or ([target_file] if target_file else [])
+        return self._repository_guidance.load(targets, self.skills)
+
+    def _task_prompt_context(
+        self, task: Task, guidance: GuidanceBundle, *, code_mode: bool,
+        target_file: str = "", onefile: bool = False, repo_files: str = "",
+        source: str | None = None, required_suffix: str = "",
+    ) -> BoundedPrompt:
+        """Use identical mandatory sizing in preflight and normal task execution."""
+        file_hint = f"\nTarget file: {task.target_files[0]}" if task.target_files else ""
+        task_target = task.target_files[0] if task.target_files else target_file
+        sources = {}
+        task_is_code = code_mode and self._is_code_task(task.description)
+        if task_is_code:
+            if source is None:
+                source = self._read_file_context(task_target) if task_target else ""
+            if source:
+                sources["source"] = source
+            if repo_files:
+                sources["repo_files"] = repo_files
+            single = ""
+            if onefile:
+                single = (
+                    f"SINGLE-FILE BUILD: ALL code goes into {task_target or 'index.html'}. "
+                    "Use inline <script> and <style> tags only. "
+                    "Do NOT create separate .js/.ts/.css files. "
+                    "Do NOT use ES6 import/export — use global variables and IIFE patterns.\n\n"
+                )
+            mandatory = (
+                f"{single}Write code to: {task.description}{file_hint}\n\n"
+                "IMPORTANT: Respond ONLY with FILE/OLD/NEW blocks — no prose, no markdown headers.\n"
+                "For EXISTING files: copy OLD code EXACTLY from the file, then put NEW code.\n"
+                "For NEW files that do not exist yet: OLD block MUST be completely empty (just write 'OLD:' then immediately 'NEW:').\n"
+                "CRITICAL: Never put placeholder or example code in OLD block for new files — leave it blank.\n"
+                "CRITICAL: NEW block must contain ONLY valid code, never explanatory text.\n"
+                "Format:\nFILE: <path>\nOLD:\n<exact old code or empty>\nNEW:\n<new code>"
+            )
+        elif code_mode:
+            mandatory = f"{task.description}{file_hint}"
+        else:
+            mandatory = f"{task.description}{file_hint}\n\nRespond with FILE/OLD/NEW blocks. For new files leave OLD empty."
+        context = self.context_for_task(task)
+        if context:
+            sources["project_context"] = context
+
+        def render(excerpts):
+            sections = []
+            for key, original in sources.items():
+                label = {"source": f"Relevant file {task_target}", "repo_files": "Existing repo files (only import from these)",
+                         "project_context": "Project context"}[key]
+                shown = len(excerpts[key])
+                state = "complete" if shown == len(original) else "TRUNCATED excerpt"
+                sections.append(f"\n\n{label} ({state}; {shown}/{len(original)} chars):\n{excerpts[key]}")
+            return mandatory + "".join(sections) + required_suffix + ("\n/no_think" if task_is_code else "")
+
+        return bounded_prompt(render, sources, reserved_chars=len(guidance.add_to_prompt("")),
+                              label=f"Orchestrator task {task.id}")
+
+    @staticmethod
+    def _onefile_inputs(tasks: list[Task], target_file: str, guidance: GuidanceBundle):
+        is_html = Path(target_file).suffix.lower() in (".html", ".htm", "")
+        header = (
+            "SINGLE-FILE BUILD: ALL code goes into one self-contained HTML file. "
+            "Use inline <script> and <style> tags only. "
+            "No ES6 import/export — use global variables and IIFE patterns. "
+            "No external CDN dependencies unless unavoidable (prefer inline Three.js via CDN <script src>)."
+            if is_html else f"All code in one file: {target_file}."
+        )
+        size = max(3, (len(tasks) + 4) // 5)
+        groups = [tasks[index:index + size] for index in range(0, len(tasks), size)]
+        labels = ["Core physics engine, character model, and primary game mechanics",
+                  "Rendering, visual effects, skybox, parallax, and environment",
+                  "UI/HUD, controls, input methods, and responsive layout",
+                  "Level system, terrain generation, and progression",
+                  "Advanced features, upgrades, and polish"]
+        components = []
+        for index, group in enumerate(groups):
+            label = labels[min(index, len(labels) - 1)]
+            specs = "\n".join(f"  - {task.description}" for task in group)
+            prompt = (
+                f"You are writing the '{label}' component of a browser game.\n\n{header}\n\n"
+                f"Your component covers these features:\n{specs}\n\n"
+                "Write ONLY self-contained JavaScript + HTML/CSS for this component.\n"
+                f"Use global variable namespace prefix `C{index}_` for all your globals to avoid collisions.\n"
+                "Output a clearly commented JS block (no FILE/OLD/NEW — just raw JS/CSS code).\n"
+                "This will be merged with other components by a merge agent.\n/no_think"
+            )
+            checked = bounded_prompt(lambda _, text=prompt: text, {},
+                                     reserved_chars=len(guidance.add_to_prompt("")),
+                                     label=f"Onefile component {index + 1}")
+            components.append((label, group, checked.content))
+        return header, components
+
+    @staticmethod
+    def _onefile_merge_prompt(tasks: list[Task], target_file: str, header: str,
+                              components: dict[str, str], guidance: GuidanceBundle) -> str:
+        specs = "\n".join(f"- {task.description}" for task in tasks)
+
+        def render(outputs):
+            block = "\n\n".join(f"=== {name} ===\n{code}" for name, code in outputs.items())
+            return (
+                "You are the merge agent. Assemble a complete, production-quality browser game "
+                f"from the component code blocks below.\n\n{header}\n\n"
+                f"Full game spec (for reference):\n{specs}\n\nComponent outputs to integrate:\n{block}\n\n"
+                "Produce ONE complete self-contained HTML file.\n"
+                "Resolve any namespace conflicts (remove C0_/C1_/etc prefixes, unify into clean names).\n"
+                "IMPORTANT: Respond ONLY with FILE/OLD/NEW block:\n"
+                f"FILE: {target_file}\nOLD:\nNEW:\n<complete HTML>\n/no_think"
+            )
+
+        prompt = bounded_prompt(render, components, require_complete=True,
+                                reserved_chars=len(guidance.add_to_prompt("")),
+                                label="Onefile merge").content
+        return guidance.add_to_prompt(prompt)
 
     # ── Task Parser ───────────────────────────────────────────
 
@@ -927,6 +1052,27 @@ class Orchestrator:
         """
         import httpx  # type: ignore[import-untyped]
 
+        # Snapshot every declared scope before a task can modify repository files.
+        guidance_by_task = {task.id: self.guidance_for_task(task, target_file)
+                            for task in plan.tasks}
+        onefile_guidance = self.guidance_for_task(Task(id=-1, description="", target_files=[]),
+                                                 target_file) if onefile else GuidanceBundle(())
+        # Validate known mandatory text and source framing before health probes,
+        # worker requests, status changes, or repository writes, including dry-run.
+        for task in plan.tasks:
+            self._task_prompt_context(task, guidance_by_task[task.id], code_mode=code_mode,
+                                      target_file=target_file, onefile=onefile)
+        if onefile and target_file and not (self.repo_root / target_file).exists():
+            header, _ = self._onefile_inputs(plan.tasks, target_file, onefile_guidance)
+            self._onefile_merge_prompt(plan.tasks, target_file, header, {}, onefile_guidance)
+        if dry_run:
+            for task in plan.tasks:
+                task.status = "skipped"
+            return [{"task_id": task.id, "description": task.description[:80],
+                     "tier": task.suggested_tier, "dry_run": True,
+                     "target_files": task.target_files,
+                     "guidance": guidance_by_task[task.id].provenance()} for task in plan.tasks]
+
         # ── Resume: load checkpoint and pre-mark done tasks ──
         checkpoint: dict = {}
         if resume and task_file:
@@ -976,51 +1122,17 @@ class Orchestrator:
             import httpx as _req  # type: ignore[import-untyped]
             _pending = [t for t in plan.tasks if t.status != "done"]
             if _pending:
-                _ext = Path(target_file).suffix.lower()
-                _is_html = _ext in (".html", ".htm", "")
-                _single_hdr = (
-                    "SINGLE-FILE BUILD: ALL code goes into one self-contained HTML file. "
-                    "Use inline <script> and <style> tags only. "
-                    "No ES6 import/export — use global variables and IIFE patterns. "
-                    "No external CDN dependencies unless unavoidable (prefer inline Three.js via CDN <script src>)."
-                    if _is_html else f"All code in one file: {target_file}."
-                )
-
-                # ── Phase 1: group tasks into themed components ──────────────
-                _n = len(_pending)
-                _group_size = max(3, (_n + 4) // 5)  # 5 groups, min 3 tasks each
-                _groups: list[list] = []
-                for _i in range(0, _n, _group_size):
-                    _groups.append(_pending[_i:_i + _group_size])
-
-                _component_labels = [
-                    "Core physics engine, character model, and primary game mechanics",
-                    "Rendering, visual effects, skybox, parallax, and environment",
-                    "UI/HUD, controls, input methods, and responsive layout",
-                    "Level system, terrain generation, and progression",
-                    "Advanced features, upgrades, and polish",
-                ]
-
-                def _component_prompt(label: str, tasks_in_group: list, idx: int) -> str:
-                    specs = "\n".join(f"  - {t.description}" for t in tasks_in_group)
-                    return (
-                        f"You are writing the '{label}' component of a browser game.\n\n"
-                        f"{_single_hdr}\n\n"
-                        f"Your component covers these features:\n{specs}\n\n"
-                        f"Write ONLY self-contained JavaScript + HTML/CSS for this component.\n"
-                        f"Use global variable namespace prefix `C{idx}_` for all your globals to avoid collisions.\n"
-                        f"Output a clearly commented JS block (no FILE/OLD/NEW — just raw JS/CSS code).\n"
-                        f"This will be merged with other components by a merge agent.\n"
-                        f"/no_think"
-                    )
+                _single_hdr, _component_inputs = self._onefile_inputs(
+                    _pending, target_file, onefile_guidance)
+                _groups = [group for _, group, _ in _component_inputs]
 
                 # ── Run component agents in parallel ─────────────────────────
                 print(f"  🎮 Mini-DAG: {len(_groups)} parallel component agents → merge → {target_file}", flush=True)
 
                 async def _run_component(label: str, group_tasks: list, idx: int) -> tuple[int, str, float]:
-                    _prompt = _component_prompt(label, group_tasks, idx)
+                    _prompt = _component_inputs[idx][2]
                     _pld = {
-                        "content": _prompt,
+                        "content": onefile_guidance.add_to_prompt(_prompt),
                         "source": "api",
                         "session_id": f"{self._session_id}-c{idx}",
                         "skip_cache": True,
@@ -1046,7 +1158,7 @@ class Orchestrator:
 
                 _component_coros = [
                     _run_component(
-                        _component_labels[min(_gi, len(_component_labels)-1)],
+                        _component_inputs[_gi][0],
                         _grp,
                         _gi,
                     )
@@ -1057,22 +1169,12 @@ class Orchestrator:
                 _total_cost = sum(c for _, _, c in _component_results)
 
                 # ── Phase 2: merge agent ──────────────────────────────────────
-                _components_block = "\n\n".join(
-                    f"=== COMPONENT {i+1} ===\n{code}"
-                    for i, (_, code, _) in enumerate(_component_results)
-                    if code.strip()
-                )
-                _all_specs = "\n".join(f"- {t.description}" for t in _pending)
-                _merge_prompt = (
-                    f"You are the merge agent. Assemble a complete, production-quality browser game "
-                    f"from the component code blocks below.\n\n"
-                    f"{_single_hdr}\n\n"
-                    f"Full game spec (for reference):\n{_all_specs}\n\n"
-                    f"Component outputs to integrate:\n{_components_block[:40000]}\n\n"
-                    f"Produce ONE complete self-contained HTML file.\n"
-                    f"Resolve any namespace conflicts (remove C0_/C1_/etc prefixes, unify into clean names).\n"
-                    f"IMPORTANT: Respond ONLY with FILE/OLD/NEW block:\n"
-                    f"FILE: {target_file}\nOLD:\nNEW:\n<complete HTML>\n/no_think"
+                if any(not code.strip() for _, code, _ in _component_results):
+                    raise GuidanceError("Onefile merge requires every component; a component failed or returned empty output. No integration was attempted.")
+                _merge_prompt = self._onefile_merge_prompt(
+                    _pending, target_file, _single_hdr,
+                    {f"COMPONENT {index + 1}": code for index, code, _ in _component_results},
+                    onefile_guidance,
                 )
                 _merge_pld = {
                     "content": _merge_prompt,
@@ -1108,6 +1210,7 @@ class Orchestrator:
                                     "patch_status": _st,
                                     "total_cost": round(_total_cost, 4),
                                     "merge_model": _md.get("model_used", "?"),
+                                    "guidance": onefile_guidance.provenance(),
                                 })
                                 if _st == "ok":
                                     print(f"  ✅ Game assembled → {_p['file']}  total_cost=${_total_cost:.4f}", flush=True)
@@ -1118,6 +1221,7 @@ class Orchestrator:
                                 "dag_build": True, "components": len(_groups),
                                 "tasks": len(_pending), "patches_found": len(_patches),
                                 "total_cost": round(_total_cost, 4),
+                                "guidance": onefile_guidance.provenance(),
                             })
                         return results
                     else:
@@ -1164,97 +1268,27 @@ class Orchestrator:
                     running_count = len(active_tasks)
                 print(f"  ⏳ [{completed_tasks}/{total_tasks}] +{running_count} running  {short_desc}", flush=True)
 
-                # Build prompt with context
-                context = self.context_for_task(task)
-                file_hint = ""
-                if task.target_files:
-                    # Only hint the first (primary) target — extra files are verify commands, not edit targets
-                    file_hint = f"\nTarget file: {task.target_files[0]}"
-
-                # Determine if this task should produce code patches or a plain answer
                 task_is_code = code_mode and self._is_code_task(task.description)
-
+                task_target = task.target_files[0] if task.target_files else target_file
+                if task_is_code and task_target and task_target not in file_context_cache:
+                    file_context_cache[task_target] = self._read_file_context(task_target)
+                repo_files = ""
                 if task_is_code:
-                    task_target = task.target_files[0] if task.target_files else target_file
-                    # onefile: force all patches to target_file (only override when no explicit target)
-                    if onefile and target_file and not task.target_files:
-                        task_target = target_file
-                    # Read file context if not cached
-                    file_ctx = ""
-                    if task_target:
-                        if task_target not in file_context_cache:
-                            fc = self._read_file_context(task_target)
-                            if fc:
-                                file_context_cache[task_target] = fc
-                        fc = file_context_cache.get(task_target, "")
-                        if fc:
-                            snippet = fc[:32000]
-                            trunc_note = f" [TRUNCATED — showing {len(snippet):,}/{len(fc):,} chars]" if len(fc) > 32000 else ""
-                            file_ctx = f"\n\nRelevant file {task_target} ({len(fc):,} chars{trunc_note}):\n{snippet}"
-
-                    # Inject repo file list to prevent hallucinated imports
                     try:
                         import subprocess as _sp
-                        _fl = _sp.run(
+                        repo_files = _sp.run(
                             ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-                            capture_output=True, text=True, cwd=str(self.repo_root), timeout=5
+                            capture_output=True, text=True, cwd=str(self.repo_root), timeout=5,
                         ).stdout.strip()
-                        if _fl:
-                            file_ctx += f"\n\nExisting repo files (only import from these):\n{_fl[:3000]}"
                     except Exception:
                         pass
-
-                    # Prefix ensures classifier routes as 'code' not 'lookup'
-                    _onefile_html = (
-                        (task_target or "").endswith(".html") or
-                        (onefile and (target_file or "").endswith(".html")) or
-                        onefile  # APK always targets a single HTML
-                    )
-                    if onefile and _onefile_html:
-                        _single_target = task_target or target_file or "index.html"
-                        _onefile_constraint = (
-                            f"SINGLE-FILE BUILD: ALL code goes into {_single_target}. "
-                            "Use inline <script> and <style> tags only. "
-                            "Do NOT create separate .js/.ts/.css files. "
-                            "Do NOT use ES6 import/export — use global variables and IIFE patterns.\n\n"
-                        )
-                    elif onefile and target_file and not _onefile_html:
-                        _onefile_constraint = (
-                            f"SINGLE-FILE BUILD: ALL code goes into {target_file}. "
-                            "Do not create sibling files — everything in one file.\n\n"
-                        )
-                    else:
-                        _onefile_constraint = ""
-                    prompt = (
-                        f"{_onefile_constraint}"
-                        f"Write code to: {task.description}{file_hint}\n\n"
-                        f"IMPORTANT: Respond ONLY with FILE/OLD/NEW blocks — no prose, no markdown headers.\n"
-                        f"For EXISTING files: copy OLD code EXACTLY from the file, then put NEW code.\n"
-                        f"For NEW files that do not exist yet: OLD block MUST be completely empty (just write 'OLD:' then immediately 'NEW:').\n"
-                        f"CRITICAL: Never put placeholder or example code in OLD block for new files — leave it blank.\n"
-                        f"CRITICAL: NEW block must contain ONLY valid code, never explanatory text.\n"
-                        f"Format:\nFILE: <path>\nOLD:\n<exact old code or empty>\nNEW:\n<new code>"
-                        f"{file_ctx}"
-                        f"\n/no_think"
-                    )
-                elif code_mode:
-                    # Non-code task in code run: plain query, save output as notes
-                    prompt = f"{task.description}{file_hint}"
-                else:
-                    prompt = f"{task.description}{file_hint}\n\nRespond with FILE/OLD/NEW blocks. For new files leave OLD empty."
-
-                if context:
-                    prompt += f"\n\nProject context:\n{context[:2000]}"
-
-                if dry_run:
-                    task.status = "skipped"
-                    return {
-                        "task_id": task.id,
-                        "description": task.description[:80],
-                        "tier": task.suggested_tier,
-                        "dry_run": True,
-                        "target_files": task.target_files,
-                    }
+                built_prompt = self._task_prompt_context(
+                    task, guidance_by_task[task.id], code_mode=code_mode,
+                    target_file=target_file, onefile=onefile, repo_files=repo_files,
+                    source=file_context_cache.get(task_target, ""),
+                )
+                prompt = built_prompt.content
+                file_ctx = built_prompt.excerpts.get("source", "")
 
                 try:
                     payload = {
@@ -1289,6 +1323,12 @@ class Orchestrator:
                             print(f"     ⏫ pre-escalate {current_tier}→{new_tier} (est ~{est_s}s > {escalate_timeout}s threshold)", flush=True)
 
                     def _post(url, pld, timeout):
+                        # This boundary also covers retries and TDD requests. Copy the
+                        # payload so retries never accumulate duplicate instructions.
+                        checked = bounded_prompt(lambda _: pld["content"], {},
+                                                 reserved_chars=len(guidance_by_task[task.id].add_to_prompt("")),
+                                                 label=f"Orchestrator task {task.id} dispatch")
+                        pld = {**pld, "content": guidance_by_task[task.id].add_to_prompt(checked.content)}
                         return httpx.post(
                             url,
                             json=pld,
@@ -1302,11 +1342,16 @@ class Orchestrator:
                             task, file_ctx if "file_ctx" in dir() else "", api_url, _post
                         )
                         if _test_ctx:
-                            payload["content"] += (
+                            required_test = (
                                 "\n\n## Failing Test (written to prove bug, must pass after fix)\n"
                                 f"```typescript\n{_test_ctx}\n```\n"
                                 "Fix the source code so this test passes."
                             )
+                            payload["content"] = self._task_prompt_context(
+                                task, guidance_by_task[task.id], code_mode=code_mode,
+                                target_file=target_file, onefile=onefile, repo_files=repo_files,
+                                source=file_context_cache.get(task_target, ""), required_suffix=required_test,
+                            ).content
 
                     if fast and task.suggested_tier in ("local", "local_multi"):
                         # Fast mode: try local with 15s timeout, escalate to cloud
@@ -1356,6 +1401,7 @@ class Orchestrator:
                             "model_used": data.get("model_used", "?"),
                             "cost": data.get("cost", 0),
                             "latency_ms": data.get("total_latency_ms", 0),
+                            "guidance": guidance_by_task[task.id].provenance(),
                         }
 
                         # Code-gen: parse and apply patches (only for actual code tasks)
@@ -1709,14 +1755,22 @@ class Orchestrator:
                     fpath = self.repo_root / file_key
                     if fpath.exists():
                         final_content = fpath.read_text(errors="replace")
-                        synth_prompt = (
-                            f"The following file was patched by {patched_count} separate tasks. "
-                            f"Review it for conflicts, duplicate code, inconsistent style, or broken logic, "
-                            f"and produce a clean reconciled version.\n\n"
-                            f"FILE: {file_key}\nOLD:\n{final_content[:24000]}\nNEW:\n"
-                        )
+                        synthesis_guidance = self.guidance_for_task(
+                            Task(id=-1, description="", target_files=[file_key]))
+                        def reconcile_prompt(parts):
+                            return (
+                                f"The following file was patched by {patched_count} separate tasks. "
+                                "Review it for conflicts, duplicate code, inconsistent style, or broken logic, "
+                                "and produce a clean reconciled version.\n\n"
+                                f"FILE: {file_key}\nOLD:\n{parts['file']}\nNEW:\n"
+                            )
+                        synth_prompt = bounded_prompt(
+                            reconcile_prompt, {"file": final_content}, require_complete=True,
+                            reserved_chars=len(synthesis_guidance.add_to_prompt("")),
+                            label=f"Reconciliation of {file_key}",
+                        ).content
                         synth_payload = {
-                            "content": synth_prompt,
+                            "content": synthesis_guidance.add_to_prompt(synth_prompt),
                             "source": "api",
                             "session_id": self._session_id,
                             "skip_cache": True,
@@ -1751,7 +1805,9 @@ class Orchestrator:
             out_path = target_file or "index.html"
             if not Path(out_path).is_absolute():
                 out_path = str(self.repo_root / out_path)
-            self._synthesize_to_single_file(results, out_path, api_url, title=getattr(plan, 'title', None) or "Game")
+            if not self._synthesize_to_single_file(results, out_path, api_url, title=getattr(plan, 'title', None) or "Game"):
+                results.append({"status": "failed", "phase": "onefile_synthesis",
+                                "error": "The complete single-file integration was not produced."})
 
         # ── Git commit ──────────────────────────────────────────
         if apply and git_commit and total_patches > 0:
@@ -1898,18 +1954,22 @@ class Orchestrator:
         for r in results:
             for f in r.get("patched_files", []):
                 p = self.repo_root / f
-                if p.exists():
-                    try:
-                        files_content[f] = p.read_text(errors="replace")
-                    except Exception:
-                        pass
+                try:
+                    files_content[f] = p.read_text(encoding="utf-8")
+                except (OSError, UnicodeError) as exc:
+                    raise GuidanceError(f"Cannot integrate complete generated file {f}: {exc}") from exc
+                if "\x00" in files_content[f]:
+                    raise GuidanceError(f"Cannot integrate binary component {f}: source contains a NUL byte.")
 
         # Also include the current output file if it exists
         if output.exists() and str(output.relative_to(self.repo_root)) not in files_content:
             try:
-                files_content[str(output.relative_to(self.repo_root))] = output.read_text(errors="replace")
-            except Exception:
-                pass
+                content = output.read_text(encoding="utf-8")
+                if "\x00" in content:
+                    raise GuidanceError(f"Cannot replace binary integration output {output}: source contains a NUL byte.")
+                files_content[str(output.relative_to(self.repo_root))] = content
+            except (OSError, UnicodeError) as exc:
+                raise GuidanceError(f"Cannot read the existing integration output {output}: {exc}") from exc
 
         if not files_content:
             print("  ⚠️  --onefile: no generated files found to synthesize", flush=True)
@@ -1917,15 +1977,7 @@ class Orchestrator:
 
         print(f"\n  🔧 --onefile: synthesizing {len(files_content)} file(s) → {output_path}", flush=True)
 
-        parts = []
-        for fname, content in files_content.items():
-            ext = Path(fname).suffix
-            lang = {"py": "python", "js": "javascript", "ts": "typescript", "css": "css",
-                    "html": "html", "json": "json"}.get(ext.lstrip("."), "text")
-            parts.append(f"--- FILE: {fname} ---\n```{lang}\n{content[:8000]}\n```")
-
-        files_dump = "\n\n".join(parts)
-        prompt = (
+        mandatory = (
             f"You are given the components of a browser game called '{title}'. "
             f"Merge ALL of them into ONE completely self-contained index.html file. "
             f"Requirements:\n"
@@ -1934,9 +1986,29 @@ class Orchestrator:
             f"- No ES6 import/export — use global scope or IIFE\n"
             f"- Must be fully playable in a browser by opening the file\n"
             f"- Preserve ALL game logic, visuals, and interactions from the components\n"
-            f"- Output ONLY the complete HTML file, nothing else\n\n"
-            f"COMPONENTS:\n{files_dump}"
+            f"- Output ONLY the complete HTML file, nothing else\n\nCOMPONENTS:\n"
         )
+
+        def render_components(contents):
+            parts = []
+            for fname, content in contents.items():
+                ext = Path(fname).suffix
+                lang = {"py": "python", "js": "javascript", "ts": "typescript", "css": "css",
+                        "html": "html", "json": "json"}.get(ext.lstrip("."), "text")
+                parts.append(f"--- FILE: {fname} ---\n```{lang}\n{content}\n```")
+            return mandatory + "\n\n".join(parts)
+
+        relative_output = output.resolve().relative_to(self.repo_root.resolve()).as_posix()
+        synthesis_guidance = self.guidance_for_task(
+            Task(id=-1, description="", target_files=[relative_output]))
+        # These are generated artifacts, not optional source excerpts. Reject
+        # oversized integration before contacting a model or replacing output.
+        prompt = bounded_prompt(
+            render_components, files_content, require_complete=True,
+            reserved_chars=len(synthesis_guidance.add_to_prompt("")),
+            label="Single-file synthesis",
+        ).content
+        prompt = synthesis_guidance.add_to_prompt(prompt)
 
         try:
             resp = httpx.post(

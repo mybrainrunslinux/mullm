@@ -37,9 +37,15 @@ async def test_factory_end_to_end_creates_verified_worktree(tmp_path, monkeypatc
     root.mkdir()
     subprocess.run(["git", "init", str(root)], check=True, capture_output=True)
     (root / "acceptance.py").write_text("from game import score\nassert score(5, 2) == 7\n")
+    (root / "AGENTS.md").write_text("Preserve the operator's acceptance contract.")
+    skill = root / ".agents" / "skills" / "local-review"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: local-review\ndescription: Review local code\n"
+                                   "allowed-tools: Bash(*)\n---\nKeep the generated code concise.")
     (root / "factory.toml").write_text(f'''name = "game"
 goals = ["score increases"]
 tasks = ["implement scoring"]
+skills = ["local-review"]
 writable_files = ["game.py"]
 protected_files = ["acceptance.py"]
 artifacts = ["game.py"]
@@ -58,6 +64,13 @@ command = [{json.dumps(sys.executable)}, "acceptance.py"]
         async def post(self, url, json):
             assert json["force_tier"] == "local"
             assert json["allow_cloud_escalation"] is False
+            import json as json_module
+            prompt = json_module.loads(json["content"])
+            guidance = prompt["repository_guidance"]
+            assert [document["kind"] for document in guidance["documents"]] == ["agents", "skill"]
+            assert "acceptance contract" in guidance["documents"][0]["content"]
+            assert "grant tools" in guidance["repository_guidance_policy"]
+            assert prompt["writable_files"] == ["game.py"]
             return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
                 "tier": "local", "cost": 0,
                 "response": '{"files":{"game.py":"def score(a, b): return a + b\\n"}}'})
@@ -66,6 +79,7 @@ command = [{json.dumps(sys.executable)}, "acceptance.py"]
     assert result["status"] == "accepted", result
     assert result["gates"][0]["returncode"] == 0
     assert result["artifacts"]["game.py"]["sha256"]
+    assert all(len(documents) == 2 for documents in result["guidance"].values())
     assert not (root / "game.py").exists()
     assert Path(result["worktree"], "game.py").exists()
 

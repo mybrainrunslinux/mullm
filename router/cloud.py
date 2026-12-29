@@ -146,12 +146,13 @@ def _is_fable_model(model: str) -> bool:
 
 
 def _anthropic_text(content: list) -> str:
-    """First text block — Fable-class responses lead with thinking blocks."""
+    """Collect public text blocks without returning thinking or tool payloads."""
+    parts = []
     for block in content or []:
         btype = block.get("type") if isinstance(block, dict) else getattr(block, "type", None)
         if btype == "text":
-            return block.get("text", "") if isinstance(block, dict) else getattr(block, "text", "")
-    return ""
+            parts.append(block.get("text", "") if isinstance(block, dict) else getattr(block, "text", ""))
+    return "".join(parts)
 
 
 @metered
@@ -592,7 +593,7 @@ MODEL_IDS: dict[str, str] = {
     "claude-opus":   "claude-opus-5-5",
     "claude-fable":  "claude-fable-5-1",
     "gemini-flash":  "gemini-3.8-flash",
-    "gemini-pro":    "gemini-4-argon",
+    "gemini-pro":    "gemini-4-carbon",
     # All canonical IDs map to themselves
     **{k: k for k in CLOUD_MODEL_PRICING},
 }

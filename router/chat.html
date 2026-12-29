@@ -1565,6 +1565,20 @@ body.theme-neon [class*="pill"] { box-shadow: 0 0 8px currentColor; }
       .input-wrap textarea::placeholder {
         color: var(--text3);
       }
+      .voice-input-help {
+        max-width: 900px;
+        margin: 6px auto 0;
+        color: var(--text3);
+        font-size: 11px;
+        line-height: 1.4;
+      }
+      .voice-input-preview {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        max-height: 90px;
+        overflow: auto;
+        color: var(--text2);
+      }
       .input-actions {
         display: flex;
         gap: 4px;
@@ -6761,7 +6775,11 @@ body.theme-neon [class*="pill"] { box-shadow: 0 0 8px currentColor; }
             <button
               class="mic-btn"
               id="micBtn"
-              title="Voice input (hold or tap)"
+              title="Dictate a draft to review before sending"
+              type="button"
+              aria-label="Start dictation"
+              aria-pressed="false"
+              aria-describedby="voiceInputHelp voiceInputStatus"
             >
               <svg
                 class="mic-icon"
@@ -6813,6 +6831,11 @@ body.theme-neon [class*="pill"] { box-shadow: 0 0 8px currentColor; }
               <rect x="6" y="6" width="12" height="12" rx="1" />
             </svg>
           </button>
+        </div>
+        <div class="voice-input-help">
+          <div id="voiceInputHelp">Dictation creates a draft to review. Your browser may send audio to its speech service; offline recognition is not guaranteed.</div>
+          <div id="voiceInputStatus" role="status" aria-live="polite"></div>
+          <div id="voiceInputPreview" class="voice-input-preview" aria-label="Dictation preview" hidden></div>
         </div>
       </div>
       <!-- New Project Modal -->
@@ -8071,11 +8094,13 @@ body.theme-neon [class*="pill"] { box-shadow: 0 0 8px currentColor; }
         anthropic: [
           "claude-haiku-5-5",
           "claude-sonnet-5-5",
+          "claude-sonnet-5-6",
           "claude-opus-5-5",
+          "claude-opus-5-6",
           "claude-fable-5-1",
         ],
-        openai: ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra"],
-        google: ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-argon"],
+        openai: ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.3-astra"],
+        google: ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-neon", "gemini-4-carbon"],
       };
       let PROVIDER_TIER_MODELS = {};
 
@@ -8094,6 +8119,10 @@ body.theme-neon [class*="pill"] { box-shadow: 0 0 8px currentColor; }
           const opt = document.createElement("option");
           opt.value = m;
           opt.textContent = m.toUpperCase();
+          if (m === "claude-opus-5-6") {
+            opt.textContent += " · REVIEW RETENTION";
+            opt.title = "Requires 30-day retention or provider-approved zero-retention eligibility. Review your Anthropic workspace before use.";
+          }
           modelSelect.appendChild(opt);
         });
       }
@@ -8149,6 +8178,11 @@ body.theme-neon [class*="pill"] { box-shadow: 0 0 8px currentColor; }
         populateModelSelect(p);
         if (providerSelect.selectedOptions[0]?.disabled) {
           showToast("Add an API key for " + p + " in Setup before using this provider.", "warn");
+        }
+      });
+      modelSelect.addEventListener("change", () => {
+        if (modelSelect.value === "claude-opus-5-6") {
+          showToast("Opus 5.6 requires 30-day retention or Anthropic-approved ZDR eligibility. Review your workspace terms before sending data.", "warn");
         }
       });
       populateModelSelect(providerSelect.value);
@@ -10999,89 +11033,130 @@ body.theme-neon [class*="pill"] { box-shadow: 0 0 8px currentColor; }
 
       // ── Voice Input ──────────────────────────────
       const micBtn = document.getElementById("micBtn");
+      const voiceInputStatus = document.getElementById("voiceInputStatus");
+      const voiceInputPreview = document.getElementById("voiceInputPreview");
       const SpeechRecognition =
         window.SpeechRecognition || window.webkitSpeechRecognition;
+      let recognition = null;
+      try {
+        if (SpeechRecognition) recognition = new SpeechRecognition();
+      } catch (_) {
+        // Recognition can be exposed but unavailable under browser policy.
+      }
 
-      if (!SpeechRecognition) {
+      if (!recognition) {
         micBtn.classList.add("unsupported");
-        micBtn.title = "Voice input not supported in this browser";
+        micBtn.disabled = true;
+        micBtn.title = "Dictation unavailable in this browser; type your message instead";
+        voiceInputStatus.textContent = micBtn.title;
       } else {
-        const recognition = new SpeechRecognition();
         recognition.continuous = false;
         recognition.interimResults = true;
         recognition.lang = navigator.language || "en-US";
 
         let isListening = false;
+        let isPending = false;
         let finalTranscript = "";
-
-        // Detect HTTPS requirement on mobile
-        const _isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-        const _isSecure =
-          location.protocol === "https:" ||
-          location.hostname === "localhost" ||
-          location.hostname === "127.0.0.1";
+        let dictationChatId = null;
+        let recognitionError = "";
 
         micBtn.addEventListener("click", () => {
+          if (isPending) return;
+          isPending = true;
           if (isListening) {
-            recognition.stop();
+            voiceInputStatus.textContent = "Finishing dictation…";
+            try {
+              recognition.stop();
+            } catch (_) {
+              isPending = false;
+              voiceInputStatus.textContent = "Could not stop dictation. Try again or use the browser microphone controls.";
+            }
           } else {
             finalTranscript = "";
+            recognitionError = "";
+            dictationChatId = activeChatId;
+            voiceInputPreview.textContent = "";
+            voiceInputPreview.hidden = true;
+            voiceInputStatus.textContent = "Starting dictation; allow microphone access if prompted.";
             try {
               recognition.start();
-            } catch (err) {
-              if (_isMobile && !_isSecure) {
-                micBtn.title =
-                  "Voice requires HTTPS on mobile. Use localhost or add SSL.";
-                alert(
-                  "Voice input requires HTTPS on mobile devices.\n\nOptions:\n1. Access via localhost (not IP)\n2. Run with --https flag\n3. Use a reverse proxy with SSL",
-                );
-              } else {
-                console.warn("Speech start failed:", err);
-              }
+            } catch (_) {
+              isPending = false;
+              voiceInputStatus.textContent = "Dictation could not start. Check microphone permission and use HTTPS or localhost, or type your message.";
             }
           }
         });
 
         recognition.addEventListener("start", () => {
+          isPending = false;
           isListening = true;
           micBtn.classList.add("listening");
-          micBtn.title = "Listening… tap to stop";
+          micBtn.setAttribute("aria-pressed", "true");
+          micBtn.setAttribute("aria-label", "Stop dictation");
+          micBtn.title = "Listening… tap to finish the draft";
+          voiceInputStatus.textContent = "Listening. Your typed draft stays unchanged until dictation ends.";
         });
 
         recognition.addEventListener("result", (e) => {
-          let interim = "";
-          for (let i = e.resultIndex; i < e.results.length; i++) {
-            const t = e.results[i][0].transcript;
-            if (e.results[i].isFinal) {
-              finalTranscript += t;
-            } else {
-              interim += t;
-            }
+          const finalParts = [];
+          const interimParts = [];
+          // Results contains the full session list. Rebuild it so updated or
+          // repeated events cannot duplicate previously finalized words.
+          for (let i = 0; i < e.results.length; i++) {
+            const result = e.results[i];
+            const words = result[0].transcript.trim();
+            if (words) (result.isFinal ? finalParts : interimParts).push(words);
           }
-          // Show live transcript in textarea
-          input.value = finalTranscript + interim;
-          input.style.height = "auto";
-          input.style.height = Math.min(input.scrollHeight, 120) + "px";
+          finalTranscript = finalParts.join(" ");
+          voiceInputPreview.textContent = [...finalParts, ...interimParts].join(" ");
+          voiceInputPreview.hidden = !voiceInputPreview.textContent;
         });
 
         recognition.addEventListener("end", () => {
+          isPending = false;
           isListening = false;
           micBtn.classList.remove("listening");
-          micBtn.title = "Voice input (tap to speak)";
-          // Auto-send if we got something
-          if (finalTranscript.trim()) {
-            input.value = finalTranscript.trim();
-            send();
+          micBtn.setAttribute("aria-pressed", "false");
+          micBtn.setAttribute("aria-label", "Start dictation");
+          micBtn.title = "Dictate a draft to review before sending";
+          const transcript = finalTranscript.trim();
+          finalTranscript = "";
+          if (transcript && dictationChatId !== activeChatId) {
+            // A chat switch must not put another conversation's words in this draft.
+            voiceInputPreview.textContent = transcript;
+            voiceInputPreview.hidden = false;
+            voiceInputStatus.textContent = "Chat changed. Dictation was not added; copy the transcript below if you want to use it here.";
+          } else if (transcript) {
+            const separator = input.value && !input.value.endsWith("\n") ? "\n" : "";
+            input.value += separator + transcript;
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            voiceInputPreview.hidden = true;
+            voiceInputStatus.textContent = recognitionError
+              ? recognitionError + " Final words were added to your draft; review them before sending."
+              : "Dictation added to your draft. Review it, then press Send.";
+          } else {
+            voiceInputPreview.hidden = true;
+            voiceInputStatus.textContent = recognitionError || "No final speech was recognized. Your draft is unchanged.";
           }
         });
 
         recognition.addEventListener("error", (e) => {
+          // Wait for the matching end event before starting another session;
+          // its finalized words still need to be placed in the draft once.
+          isPending = true;
           isListening = false;
           micBtn.classList.remove("listening");
-          micBtn.title = "Voice input (tap to speak)";
-          if (e.error !== "aborted" && e.error !== "no-speech") {
-            console.warn("Speech recognition error:", e.error);
-          }
+          micBtn.setAttribute("aria-pressed", "false");
+          const messages = {
+            "not-allowed": "Microphone access was denied. Check browser permissions and use HTTPS or localhost.",
+            "service-not-allowed": "The browser's speech service is unavailable or disabled by policy.",
+            "audio-capture": "No usable microphone was found. Check the selected input device.",
+            "network": "The browser's speech service could not be reached. Your typed draft is unchanged.",
+            "no-speech": "No speech was recognized. Try again or type your message.",
+            "aborted": "Dictation stopped.",
+          };
+          recognitionError = messages[e.error] || "Dictation failed. Try again or type your message.";
+          voiceInputStatus.textContent = recognitionError;
         });
 
         // Expose for testing

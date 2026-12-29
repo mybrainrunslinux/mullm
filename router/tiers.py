@@ -23,6 +23,7 @@ import os
 import re
 import time
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 
 import httpx
 
@@ -354,6 +355,16 @@ async def run_local(
     request: QueryRequest,
     intent: IntentObject,
 ) -> PipelineResult:
+    """Admit local inference before model selection, eviction, or generation."""
+    from router.inference_queue import local_queue
+    async with local_queue().slot(request.session_id):
+        return await _run_local_unqueued(request, intent)
+
+
+async def _run_local_unqueued(
+    request: QueryRequest,
+    intent: IntentObject,
+) -> PipelineResult:
     """Execute local Ollama inference (non-streaming)."""
     t0 = time.monotonic()
     backend_name = _select_registered_local_backend()
@@ -424,6 +435,18 @@ async def stream_local(
     request: QueryRequest,
     intent: IntentObject,
 ) -> AsyncIterator[str]:
+    """Hold the same admission slot for the entire local output stream."""
+    from router.inference_queue import local_queue
+    async with local_queue().slot(request.session_id):
+        async with aclosing(_stream_local_unqueued(request, intent)) as source:
+            async for chunk in source:
+                yield chunk
+
+
+async def _stream_local_unqueued(
+    request: QueryRequest,
+    intent: IntentObject,
+) -> AsyncIterator[str]:
     """Stream local Ollama inference as SSE chunks."""
     import json
 
@@ -433,13 +456,14 @@ async def stream_local(
         if backend is None:
             raise RuntimeError(f"Local backend '{backend_name}' is not registered")
         temperature = request.temperature if request.temperature is not None else scorer.default_temperature(intent)
-        async for chunk in backend.stream(
+        async with aclosing(backend.stream(
             _messages_from_request(request),
             model=request.model_override,
             temperature=temperature,
             max_tokens=4096,
-        ):
-            yield chunk
+        )) as chunks:
+            async for chunk in chunks:
+                yield chunk
         return
 
     from router.policy import require_inference_allowed
@@ -810,8 +834,12 @@ async def execute_pipeline(
     quality_escalated = False
 
     if selected_tier == TierLabel.LOCAL:
+        from router.inference_queue import QueueFullError, QueueTimeoutError
         try:
             result = await run_local(request, intent)
+        except (QueueFullError, QueueTimeoutError):
+            # Congestion is not a model failure and must not trigger paid fallback.
+            raise
         except (RuntimeError, httpx.TransportError):
             if not request.allow_cloud_escalation:
                 raise

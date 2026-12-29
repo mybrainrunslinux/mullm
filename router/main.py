@@ -31,14 +31,14 @@ import time
 import zipfile
 from collections import defaultdict, deque
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 import psutil
-from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile, status
+from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     FileResponse,
@@ -52,6 +52,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from router.config import CLOUD_MODEL_PRICING, settings
+from router.inference_queue import QueueFullError, QueueTimeoutError
 from router.models import (
     ChatCompletionChoice,
     ChatCompletionRequest,
@@ -182,6 +183,12 @@ app = FastAPI(
     redoc_url="/redoc" if settings.dev_mode else None,
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(QueueFullError)
+@app.exception_handler(QueueTimeoutError)
+async def queue_capacity_error(request: Request, exc: RuntimeError):
+    return JSONResponse(status_code=429, content={"detail": str(exc)}, headers={"Retry-After": "1"})
 
 
 # Instrument FastAPI with OTel if available
@@ -809,6 +816,8 @@ async def _query_impl(request: Request, body: QueryRequest):
             status_code=status.HTTP_409_CONFLICT,
             detail="Request cancelled",
         )
+    except (QueueFullError, QueueTimeoutError) as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "1"})
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     finally:
@@ -988,14 +997,16 @@ async def query_stream(
 
     async def event_stream() -> AsyncIterator[str]:
         try:
-            async for chunk in stream_local(request, intent):
-                if cancel_event.is_set():
-                    audit_event("query.stream.cancelled", request_id=rid, session_id=session_id)
-                    yield f"data: {json.dumps({'cancelled': True, 'request_id': rid})}\n\n"
-                    break
-                # SSE format: "data: <payload>\n\n"
-                payload = json.dumps({"token": chunk, "chunk": chunk, "request_id": rid})
-                yield f"data: {payload}\n\n"
+            from router.inference_queue import cancelable_stream
+            async with aclosing(cancelable_stream(stream_local(request, intent), cancel_event)) as chunks:
+                async for chunk in chunks:
+                    payload = json.dumps({"token": chunk, "chunk": chunk, "request_id": rid})
+                    yield f"data: {payload}\n\n"
+            if cancel_event.is_set():
+                audit_event("query.stream.cancelled", request_id=rid, session_id=session_id)
+                yield f"data: {json.dumps({'cancelled': True, 'request_id': rid})}\n\n"
+        except (QueueFullError, QueueTimeoutError) as exc:
+            yield f"data: {json.dumps({'error': str(exc), 'code': 'local_queue_busy', 'retry_after': 1})}\n\n"
         except Exception as exc:
             yield f"data: {json.dumps({'error': str(exc)})}\n\n"
         finally:
@@ -1201,6 +1212,13 @@ async def routing_replay(limit: int = 100, include_test: bool = False):
         "shown": len(decisions),
         "decisions": decisions,
     }
+
+
+@app.get("/api/queue")
+async def inference_queue_status():
+    """Aggregate local text admission metrics; no prompts or session IDs."""
+    from router.inference_queue import local_queue
+    return local_queue().snapshot()
 
 
 @app.get("/api/queries/active")
@@ -2017,8 +2035,8 @@ async def module_install_create(module_id: str):
     spec = module_by_id(module_id)
     if spec is None:
         raise HTTPException(status_code=404, detail="Unknown module")
-    if spec.id == "core":
-        raise HTTPException(status_code=400, detail="Core is already bundled")
+    if spec.installer == "bundled":
+        raise HTTPException(status_code=400, detail=f"{spec.name} is already bundled")
 
     job = create_job(
         kind=f"module-install:{spec.id}",
@@ -2740,11 +2758,18 @@ async def jobs_get(job_id: str):
 
 
 @app.get("/api/plugins")
-async def plugins_manifest(group: str | None = None):
-    """Return capability manifests for setup, docs, and plugin-aware UI."""
-    from router.plugin_manifest import capability_manifests
-
-    return {"plugins": capability_manifests(group)}
+async def plugins_manifest(
+    group: str | None = None, capability: str | None = None,
+    mode: str | None = None, transport: str | None = None,
+    tag: Annotated[list[str] | None, Query()] = None, limit: int = 100,
+):
+    """Versioned discovery over existing capability groups; no execution."""
+    from router.capability_catalog import capability_catalog
+    try:
+        return capability_catalog(group=group, capability=capability, mode=mode,
+                                  transport=transport, tags=tag or (), limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _route_inventory() -> dict[str, Any]:
@@ -4921,36 +4946,17 @@ async def understand_input(request: Request):
 # TTS API — /api/tts/backends and /api/tts/synth
 # ---------------------------------------------------------------------------
 
-_OPENAI_TTS_VOICES = [
-    {"id": "alloy",   "label": "Alloy (neutral)"},
-    {"id": "echo",    "label": "Echo (male)"},
-    {"id": "fable",   "label": "Fable (warm)"},
-    {"id": "onyx",    "label": "Onyx (deep)"},
-    {"id": "nova",    "label": "Nova (female)"},
-    {"id": "shimmer", "label": "Shimmer (bright)"},
-    {"id": "ash",     "label": "Ash"},
-    {"id": "ballad",  "label": "Ballad"},
-    {"id": "coral",   "label": "Coral"},
-    {"id": "sage",    "label": "Sage"},
-    {"id": "verse",   "label": "Verse"},
-]
-
 _ELEVENLABS_DEFAULT_VOICES = [
-    {"id": "21m00Tcm4TlvDq8ikWAM", "label": "Rachel"},
-    {"id": "AZnzlk1XvdvUeBnXmlld", "label": "Domi"},
-    {"id": "EXAVITQu4vr4xnSDxMaL", "label": "Bella"},
-    {"id": "ErXwobaYiN019PkySvjV", "label": "Antoni"},
-    {"id": "MF3mGyEYCl7XYWbV9V6O", "label": "Elli"},
-    {"id": "TxGEqnHWrfWFTfGW9XjX", "label": "Josh"},
-    {"id": "VR6AewLTigWG4xSOukaG", "label": "Arnold"},
-    {"id": "pNInz6obpgDQGcFmaJgB", "label": "Adam"},
-    {"id": "yoZ06aMxZJJ28mfd3POQ", "label": "Sam"},
+    {"id": "JBFqnCBsd6RMkjVDRZzb", "label": "George"},
+    {"id": "EXAVITQu4vr4xnSDxMaL", "label": "Sarah"},
+    {"id": "onwK4e9ZLuTAKqWW03F9", "label": "Daniel"},
 ]
 
 
 @app.get("/api/tts/backends")
 async def tts_backends():
     """Return available TTS backends based on API keys and installed packages."""
+    from router.speech import provider_metadata
     toggles = _load_toggles()
     openai_key = settings.openai_api_key or os.getenv("OPENAI_API_KEY", "")
     el_key = os.getenv("ELEVENLABS_API_KEY", "")
@@ -4961,16 +4967,18 @@ async def tts_backends():
     # OpenAI TTS
     oai_enabled = bool(openai_key) and toggles.get("tts_openai", True)
     backends.append({
+        **provider_metadata("openai"),
         "name": "openai",
         "label": "OpenAI TTS",
         "available": oai_enabled,
         "reason": "" if oai_enabled else ("Disabled in settings" if bool(openai_key) else "No OPENAI_API_KEY"),
-        "voices": _OPENAI_TTS_VOICES if oai_enabled else [],
+        "voices": provider_metadata("openai")["voices"] if oai_enabled else [],
     })
 
     # ElevenLabs
     el_enabled = bool(el_key) and toggles.get("tts_elevenlabs", False)
     backends.append({
+        **provider_metadata("elevenlabs"),
         "name": "elevenlabs",
         "label": "ElevenLabs",
         "available": el_enabled,
@@ -4982,10 +4990,9 @@ async def tts_backends():
     kokoro_device = os.getenv("MULLM_KOKORO_DEVICE", "cpu").strip() or "cpu"
     kokoro_sidecar = os.getenv("MULLM_KOKORO_SIDECAR_URL", "").rstrip("/")
     try:
-        import importlib
-        importlib.import_module("kokoro")
-        kokoro_avail = True
-    except ImportError:
+        from importlib.util import find_spec
+        kokoro_avail = find_spec("kokoro") is not None or bool(kokoro_sidecar)
+    except (ImportError, ValueError):
         kokoro_avail = bool(kokoro_sidecar)
 
     backends.append({
@@ -5605,10 +5612,34 @@ async def musaic_process(request: Request):
 
 
 async def _tts_synthesize_bytes(body: dict[str, Any]) -> tuple[bytes, str]:
-    text    = (body.get("text") or "").strip()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Speech request must be an object")
     backend = body.get("backend", "openai")
-    voice   = body.get("voice", "alloy")
-    speed   = float(body.get("rate", 1.0))
+    if not isinstance(backend, str):
+        raise HTTPException(status_code=400, detail="backend must be a string")
+    if backend in {"openai", "elevenlabs"}:
+        from router.speech import synthesize_cloud
+        if not _load_toggles().get(f"tts_{backend}", backend == "openai"):
+            raise HTTPException(status_code=403, detail=f"{backend} speech is disabled in settings")
+        try:
+            return await synthesize_cloud(
+                body,
+                openai_key=settings.openai_api_key or os.getenv("OPENAI_API_KEY", ""),
+                elevenlabs_key=os.getenv("ELEVENLABS_API_KEY", ""),
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if not isinstance(body.get("text"), str) or not isinstance(body.get("voice", "alloy"), str):
+        raise HTTPException(status_code=400, detail="text and voice must be strings")
+    text    = (body.get("text") or "").strip()
+    voice   = body.get("voice", "af_heart" if backend == "kokoro" else "alloy")
+    from math import isfinite
+    try:
+        speed = float(body.get("rate", 1.0))
+        if not isfinite(speed):
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(status_code=400, detail="rate must be a finite number") from None
     fmt     = str(body.get("format") or "mp3").lower()
 
     if not text:
@@ -5619,41 +5650,7 @@ async def _tts_synthesize_bytes(body: dict[str, Any]) -> tuple[bytes, str]:
     speed = max(0.25, min(4.0, speed))
 
     from router.policy import require_inference_allowed
-    if backend in {"openai", "elevenlabs"}:
-        require_inference_allowed()
-    if backend == "openai":
-        openai_key = settings.openai_api_key or os.getenv("OPENAI_API_KEY", "")
-        if not openai_key:
-            raise HTTPException(status_code=503, detail="OPENAI_API_KEY not configured")
-        resp_fmt = "wav" if fmt == "wav" else "mp3"
-        payload = {"model": "tts-1", "input": text, "voice": voice, "speed": speed, "response_format": resp_fmt}
-        async with httpx.AsyncClient(timeout=60) as client:
-            r = await client.post(
-                "https://api.openai.com/v1/audio/speech",
-                headers={"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"},
-                json=payload,
-            )
-        if r.status_code != 200:
-            raise HTTPException(status_code=r.status_code, detail=f"OpenAI TTS error: {r.text[:200]}")
-        media = "audio/wav" if resp_fmt == "wav" else "audio/mpeg"
-        return r.content, media
-
-    elif backend == "elevenlabs":
-        el_key = os.getenv("ELEVENLABS_API_KEY", "")
-        if not el_key:
-            raise HTTPException(status_code=503, detail="ELEVENLABS_API_KEY not configured")
-        async with httpx.AsyncClient(timeout=60) as client:
-            r = await client.post(
-                f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
-                headers={"xi-api-key": el_key, "Content-Type": "application/json"},
-                json={"text": text, "model_id": "eleven_monolingual_v1",
-                      "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}},
-            )
-        if r.status_code != 200:
-            raise HTTPException(status_code=r.status_code, detail=f"ElevenLabs error: {r.text[:200]}")
-        return r.content, "audio/mpeg"
-
-    elif backend == "kokoro":
+    if backend == "kokoro":
         kokoro_sidecar = os.getenv("MULLM_KOKORO_SIDECAR_URL", "").rstrip("/")
         if kokoro_sidecar:
             require_inference_allowed(kokoro_sidecar)
@@ -5717,7 +5714,10 @@ async def tts_synth(request: Request):
 async def tts_batch(request: Request):
     """Synthesize many short snippets and return base64-encoded audio items."""
     body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Speech batch must be an object")
     rows = body.get("items")
+    from_csv = not isinstance(rows, list)
     if not isinstance(rows, list):
         csv_text = str(body.get("csv") or "").strip()
         if not csv_text:
@@ -5731,10 +5731,11 @@ async def tts_batch(request: Request):
 
     defaults = {
         "backend": body.get("backend", "openai"),
-        "voice": body.get("voice", "alloy"),
         "rate": body.get("rate", 1.0),
         "format": body.get("format", "mp3"),
     }
+    optional_fields = {"voice", "model", "instructions", "voice_settings", "max_output_tokens"}
+    defaults.update({key: body[key] for key in optional_fields if key in body})
     results: list[dict[str, Any]] = []
     for idx, raw in enumerate(rows, start=1):
         if not isinstance(raw, dict):
@@ -5748,10 +5749,24 @@ async def tts_batch(request: Request):
             continue
         payload = {
             **defaults,
-            **{k: v for k, v in raw.items() if k in {"backend", "voice", "rate", "format"}},
+            **{k: v for k, v in raw.items()
+               if k in {"backend", "voice", "rate", "format"} | optional_fields
+               and not (from_csv and v == "")},
             "text": text,
         }
         try:
+            if from_csv:
+                # CSV cells are text; retain strict numeric types for JSON callers.
+                try:
+                    for field, converter in (("rate", float), ("max_output_tokens", int)):
+                        if field in raw and raw[field] != "":
+                            payload[field] = converter(raw[field])
+                    if raw.get("voice_settings"):
+                        if len(raw["voice_settings"]) > 2048:
+                            raise ValueError
+                        payload["voice_settings"] = json.loads(raw["voice_settings"])
+                except (TypeError, ValueError, OverflowError):
+                    raise HTTPException(status_code=400, detail="Invalid CSV rate, max_output_tokens or voice_settings") from None
             audio, media = await _tts_synthesize_bytes(payload)
         except HTTPException as exc:
             results.append({"index": idx, "ok": False, "error": str(exc.detail)})

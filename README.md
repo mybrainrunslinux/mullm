@@ -183,13 +183,14 @@ mullm --tier cloud_full "complex question"     # force a specific tier
 The tier router directly supports Anthropic, OpenAI, Google, DeepSeek, GLM,
 and Cerebras. Additional providers have backend/gateway integrations; these
 are not all interchangeable with the tier router. Keys are optional.
-Model documentation reviewed 2026-11-05; account availability varies.
+Model documentation reviewed 2026-11-05, with Google Carbon/Neon updated
+2026-12-28; account availability varies.
 
 | Provider | Models Available | Pricing Tier |
 |---|---|---|
 | **Anthropic** | Haiku / Sonnet / Opus 5.5 · Fable 5.1 | Low → High |
 | **OpenAI** | GPT-6 Luna / Astra · GPT-6.1 Sol / Terra | Low → High |
-| **Google** | Gemini 3.5 Flash-Lite · 3.8 Flash · 4 Argon | Low → High |
+| **Google** | Gemini 3.5 Flash-Lite · 3.8 Flash · 4 Neon / Carbon | Low → High |
 | **DeepSeek** | V4.1 Flash (`deepseek-flash`) · V4 Pro | Low |
 | **Cerebras** | GPT OSS 120B · Qwen 3.8 27B | Low |
 | **Mistral** | Mistral Small · Large | Low → Medium |
@@ -451,5 +452,14 @@ muLLM is developed and stewarded by **0101 Technology LLC** (Oregon, USA). See [
 
 [Runtime privacy, deadlines, and model verification](docs/RUNTIME_GUARDS.md) · [Software Factory mode](docs/SOFTWARE_FACTORY.md).
 [Current models and custom classifiers](docs/MODELS.md) · [Upgrade guide](docs/UPGRADING.md).
+
+[muLLM 1.1 development scope](docs/MULLM_1_1_PLAN.md) covers model maintenance,
+existing tool and mode interoperability, small-model routing, and worker recovery.
+
+1.1 development guides: [capability discovery](docs/CAPABILITY_DISCOVERY.md) ·
+[WebMCP](docs/WEBMCP.md) · [repository instructions and skills](docs/REPOSITORY_GUIDANCE.md) ·
+[voice models and controls](docs/VOICE.md) · [household queueing](docs/QUEUEING.md) ·
+[offline classifier comparison](docs/CLASSIFIER_EVALUATION.md) ·
+[platform and dependency evidence](docs/PLATFORM_EVIDENCE.md).
 
 Software Factory: `mullm --factory factory.toml`; [configuration and acceptance gates](docs/SOFTWARE_FACTORY.md).

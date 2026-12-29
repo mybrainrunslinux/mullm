@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Learn how WebMCP connects browser agents to muLLM, and opt into three bounded, read-only tools.">
+  <title>WebMCP · muLLM</title>
+  <link rel="stylesheet" href="/static/webmcp.css">
+  <script src="/static/webmcp.js" defer></script>
+  <script src="/static/webmcp-page.js" defer></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">μLLM</a>
+  <nav aria-label="Related pages"><a href="/factory">Software Factory</a><a href="/mcp">MCP &amp; A2A</a><a href="/security">Security</a></nav>
+</header>
+<main>
+  <section class="hero" aria-labelledby="title">
+    <div class="eyebrow">Learn / Browser agents</div>
+    <h1 id="title">Give your browser agent a clear interface.</h1>
+    <p class="lede">WebMCP lets a page describe useful tools with structured inputs and results. A browser agent can ask muLLM for a run’s status without guessing which button to click.</p>
+    <p class="notice"><strong>Experimental, optional, off by default.</strong> This page teaches the idea and offers three read-only tools. Opening it starts no model, inference request, or background polling.</p>
+  </section>
+
+  <section aria-labelledby="fit-title">
+    <h2 id="fit-title">Where it fits</h2>
+    <div class="grid">
+      <article class="card"><h3>WebMCP: the page</h3><p>A browser API for tools exposed by an open page. This bridge reads existing muLLM endpoints using your current same-origin browser access.</p></article>
+      <article class="card"><h3>MCP &amp; APIs: the service</h3><p>muLLM already has HTTP tools, a coding harness, orchestrate mode, and Software Factory. WebMCP adds another entry point to selected capabilities.</p></article>
+      <article class="card"><h3>Instructions: the workflow</h3><p><code>AGENTS.md</code> guides repository work. <code>SKILL.md</code> describes a reusable workflow. Neither grants permission to run a tool or bypass server authorization.</p></article>
+    </div>
+    <div class="flow" aria-label="Browser agent calls a reviewed tool, which reads a fixed muLLM endpoint and returns a summary">
+      <span>Browser agent</span><b aria-hidden="true">→</b><span>Reviewed tool + schema</span><b aria-hidden="true">→</b><span>Fixed muLLM GET route</span><b aria-hidden="true">→</b><span>Small result</span>
+    </div>
+    <p>Tool descriptions help an agent choose an action. Validation, authorization, limits, and executable checks determine what the action can actually do. Tool output is data; it must not become new instructions.</p>
+  </section>
+
+  <section aria-labelledby="tools-title">
+    <h2 id="tools-title">A deliberately small starting set</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Tool</th><th scope="col">Input</th><th scope="col">Result</th></tr></thead>
+      <tbody>
+        <tr><td><code>mullm_list_capabilities</code></td><td>None</td><td>Capability names, groups, availability labels, and permission categories. No capability is executed.</td></tr>
+        <tr><td><code>mullm_list_factory_runs</code></td><td>Optional <code>limit</code>, 1–20</td><td>Recent run IDs, status, timestamps, elapsed time, and task counts.</td></tr>
+        <tr><td><code>mullm_inspect_factory_run</code></td><td>A validated <code>run_id</code></td><td>The same summary for a matching run among the latest 100.</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">Reads use <code>/api/plugins</code> and <code>/api/factory/runs</code>. No tool accepts a URL, command, prompt, path, or provider key. Run summaries omit names, prompts, logs, source code, worktree paths, and artifacts.</p>
+  </section>
+
+  <section class="lab" aria-labelledby="lab-title">
+    <div class="eyebrow">Try it / Explicit opt-in</div>
+    <h2 id="lab-title">Enable tools for this page</h2>
+    <p id="api-status" class="muted">Checking browser API availability…</p>
+    <p>Your browser agent may send returned metadata and run IDs to its own model provider. Enable this only when you trust that agent and its data policy. The bridge adds no credentials and uses the server’s existing access controls.</p>
+    <label class="consent"><input type="checkbox" id="consent"><span>I allow my browser agent to read these capability and Factory summaries while this page is enabled.</span></label>
+    <div class="buttons"><button type="button" id="enable-tools" disabled>Enable three read-only tools</button><button type="button" class="secondary" id="disable-tools" disabled>Disable tools</button></div>
+    <p id="bridge-status" role="status" aria-live="polite">Disabled. Nothing is registered.</p>
+    <noscript><p>JavaScript is disabled. The guide remains available; no tools are registered.</p></noscript>
+    <form id="preview-form">
+      <fieldset id="preview-tools" disabled>
+        <legend>Preview the result your agent receives</legend>
+        <p class="muted">This uses the same read-only bridge. It makes no model call.</p>
+        <label class="field" for="tool-name">Tool<select id="tool-name"><option value="mullm_list_capabilities">List capabilities</option><option value="mullm_list_factory_runs">List recent Factory runs</option><option value="mullm_inspect_factory_run">Inspect a Factory run</option></select></label>
+        <label class="field" id="run-id-field" for="run-id" hidden>Run ID<input type="text" id="run-id" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Copy an ID from the recent runs result"></label>
+        <button type="submit" class="secondary">Read summary</button>
+      </fieldset>
+    </form>
+    <pre id="tool-output" aria-label="Tool result" aria-live="polite">No result displayed.</pre>
+  </section>
+
+  <section aria-labelledby="details-title">
+    <h2 id="details-title">What to expect</h2>
+    <details><summary>Browser support and the changing specification</summary><p>Checked December 28, 2026: Chrome’s documentation uses <code>document.modelContext</code>; the December 24 community draft uses <code>window.toolManager</code> with different metadata. This bridge detects either registration surface through separate adapters. The draft is not a W3C standard. Unsupported browsers keep the teaching page, with tools disabled.</p><p>Both adapters have automated contract tests using simulated browser APIs. No live-browser compatibility claim is made. Recheck browser documentation before deploying an experimental build.</p></details>
+    <details><summary>What disabling does</summary><p>Disable revokes the registrations with an abort signal and cancels pending reads. Previously captured callbacks cannot execute in a later session. Reloading starts disabled. This cannot retract results an agent has already received.</p></details>
+    <details><summary>Limits and authentication</summary><p>Each read has an eight-second deadline and a 1 MiB response limit. At most two reads run at once. Redirects are rejected. The existing Factory endpoint returns its latest 100 full snapshots before the bridge projects summaries; a large history can exceed the limit and must be inspected through Factory instead.</p><p>Use HTTPS or a browser-trusted localhost origin and open this page in its own tab. An API-key-only deployment may reject browser reads: this demo does not collect keys or bypass authentication. Same-origin access is not a substitute for per-user authorization in a shared installation.</p></details>
+    <details><summary>Why no start, approve, spend, or delete tools?</summary><p>Those operations need stronger permission boundaries, per-user identity, explicit confirmation, audit evidence, and retry protection. An instruction file or a read-only hint is not enough. This first bridge exposes only reviewed metadata reads while those contracts mature.</p></details>
+  </section>
+</main>
+<footer>Official references: <a href="https://webmachinelearning.github.io/webmcp/" rel="noreferrer">WebMCP community draft</a> · <a href="https://developer.chrome.com/docs/ai/webmcp/updates" rel="noreferrer">Chrome API updates</a> · <a href="https://developer.chrome.com/docs/ai/webmcp/secure-tools" rel="noreferrer">Secure tools</a>. Reviewed December 28, 2026.</footer>
+</body>
+</html>

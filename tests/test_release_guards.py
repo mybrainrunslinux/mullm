@@ -115,10 +115,14 @@ async def test_cloud_media_and_native_backend_respect_privacy(monkeypatch):
     for call in (
         image_api._generate_openai("private", "gpt-image-1", "1024x1024"),
         image_api._generate_google("private", "gemini"),
-        main._tts_synthesize_bytes({"text": "private", "backend": "openai"}),
         AnthropicBackend("test").generate([{"role": "user", "content": "private"}]),
     ):
         with pytest.raises(RuntimeError, match="Cloud inference disabled"):
             await call
+    monkeypatch.setattr(main, "_load_toggles", lambda: {"tts_openai": True})
+    with pytest.raises(HTTPException) as error:
+        await main._tts_synthesize_bytes({"text": "private", "backend": "openai"})
+    assert error.value.status_code == 403
+    assert "Cloud inference disabled" in error.value.detail
     with pytest.raises(RuntimeError, match="Cloud inference disabled"):
         meshy._headers()

@@ -1,8 +1,9 @@
-"""Installable muLLM module registry.
+"""muLLM module installation and discovery metadata.
 
 The default install must stay small and reviewable. Larger surfaces such as
 Studio are represented here as explicit, opt-in modules so setup can explain
-the download/install step before enabling routes or nav.
+their asset/dependency requirements. These records describe availability;
+they do not themselves enforce route or tool authorization.
 """
 
 from __future__ import annotations
@@ -47,15 +48,29 @@ MODULES: tuple[ModuleSpec, ...] = (
     ModuleSpec(
         id="code",
         name="muLLM Code",
-        description="CLI orchestration, repo-aware patch workflows, agent integrations, and self-update gates.",
+        description="Bundled coding harness, CLI orchestration, Software Factory, repo-aware patches, and explicit write/self-update gates. No separate Code package or extra is needed.",
         audience="developers and coding-agent users",
-        package="mullm-code",
-        extra="code",
-        default_enabled=False,
-        requires_download=True,
-        installer="background-pip-extra",
-        size_hint="small; repo tooling only",
-        routes=("/dev", "/coverage", "/bench", "/factory", "/unblock"),
+        package="mullm",
+        extra=None,
+        default_enabled=True,
+        requires_download=False,
+        installer="bundled",
+        size_hint="included; inference backends are configured separately",
+        routes=("/code", "/factory", "/unblock", "/tests"),
+    ),
+    ModuleSpec(
+        id="webmcp",
+        name="WebMCP Guide",
+        description="Bundled browser-agent guide with three optional read-only metadata tools. Browser tool registration is off until explicitly enabled on the page.",
+        audience="browser-agent users and integration developers",
+        package="mullm",
+        extra=None,
+        default_enabled=True,
+        requires_download=False,
+        installer="bundled",
+        size_hint="included; no model or browser download",
+        routes=("/webmcp",),
+        learn_url="/webmcp",
     ),
     ModuleSpec(
         id="studio",
@@ -116,7 +131,7 @@ def _env_enabled(module_id: str, default: bool) -> bool:
 
 
 def _installed(spec: ModuleSpec) -> bool:
-    if spec.id == "core":
+    if spec.installer == "bundled":
         return True
     if importlib.util.find_spec(spec.package.replace("-", "_")) is not None:
         return True

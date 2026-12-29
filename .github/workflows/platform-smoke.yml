@@ -46,4 +46,4 @@ jobs:
 
       - name: Critical unit smoke
         run: |
-          python -m pytest tests/test_storage.py tests/test_classifier_lut.py tests/test_coverage_api.py tests/test_sandbox_policy.py
+          python -m pytest tests/test_storage.py tests/test_classifier_lut.py tests/test_coverage_api.py tests/test_sandbox_policy.py tests/test_repo_guidance.py tests/test_inference_queue.py
