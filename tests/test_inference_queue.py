@@ -192,12 +192,13 @@ async def test_transport_cancellation_and_stream_close_release_slots(monkeypatch
 @pytest.mark.parametrize("error", [QueueFullError, QueueTimeoutError])
 async def test_queue_congestion_never_triggers_paid_escalation(monkeypatch, error):
     from router import tiers
-    from router.models import QueryRequest, TierLabel
+    from router.models import IntentObject, QueryRequest, TierLabel
 
     monkeypatch.setattr(tiers, "run_groundtruth", AsyncMock(return_value=None))
     monkeypatch.setattr(tiers, "run_cache", AsyncMock(return_value=None))
     monkeypatch.setattr("router.realtime.try_resolve_weather_async", AsyncMock(return_value=None))
     monkeypatch.setattr("router.policy.local_only_forced", lambda: False)
+    monkeypatch.setattr("router.intent.classify", lambda *args, **kwargs: IntentObject(content="Synthetic request"))
     monkeypatch.setattr(tiers.scorer, "is_budget_exhausted", lambda _: False)
     monkeypatch.setattr(tiers.scorer, "select_tier", lambda *a, **k: TierLabel.LOCAL)
     monkeypatch.setattr(tiers, "run_local", AsyncMock(side_effect=error("busy")))

@@ -58,6 +58,7 @@ jobs:
             tests/test_spend_guard.py \
             tests/test_speech.py \
             tests/test_speech_api.py \
+            tests/test_protocol_endpoints.py \
             tests/test_inference_queue.py \
             tests/test_release_guards.py \
             tests/test_local_startup.py \
