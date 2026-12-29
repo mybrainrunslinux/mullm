@@ -245,7 +245,7 @@ class RepositoryGuidance:
                         names.append(entry.name)
             for name in sorted(names):
                 document = self._document(Path(directory) / name / "SKILL.md", "skill",
-                                          str(Path(directory) / name),
+                                          (Path(directory) / name).as_posix(),
                                           optional=True)
                 if document is not None:
                     catalog.append(_skill_metadata(document))
@@ -275,7 +275,7 @@ class RepositoryGuidance:
             candidates = []
             for directory in SKILL_ROOTS:
                 document = self._document(Path(directory) / name / "SKILL.md", "skill",
-                                          str(Path(directory) / name), optional=True)
+                                          (Path(directory) / name).as_posix(), optional=True)
                 if document is not None:
                     _skill_metadata(document)
                     candidates.append(document)
