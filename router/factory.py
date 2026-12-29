@@ -22,7 +22,8 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from router.repo_guidance import GuidanceError, RepositoryGuidance
+from router.prompt_context import BoundedPrompt, bounded_prompt
+from router.repo_guidance import GuidanceBundle, GuidanceError, RepositoryGuidance
 
 
 class Gate(BaseModel):
@@ -219,6 +220,62 @@ async def run_gate(root: Path, gate: Gate, log_path: Path) -> dict:
     return {"name": gate.name, "returncode": process.returncode, "log": str(log_path)}
 
 
+def build_factory_prompt(
+    spec: FactorySpec, task: FactoryTask, root: Path, guidance: GuidanceBundle,
+    *, feedback: str = "", decisions: dict | None = None,
+) -> BoundedPrompt:
+    """Preserve writable files and guidance; excerpt only read-only context."""
+    names = (task.writable_files + task.context_files if task.context_files is not None
+             else spec.writable_files + spec.context_files)
+    files = {}
+    for name in dict.fromkeys(names):
+        path = _path(root, name)
+        if path.is_file():
+            try:
+                content = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError as exc:
+                raise GuidanceError(
+                    f"Factory source {name} must be valid UTF-8 text; binary or undecodable "
+                    "files cannot be safely used in the complete-file replacement workflow."
+                ) from exc
+            if "\x00" in content:
+                raise GuidanceError(f"Factory source {name} contains a NUL byte; binary source files are not supported.")
+            files[name] = content
+    writable = {name: content for name, content in files.items() if name in task.writable_files}
+    sources = {name: content for name, content in files.items() if name not in writable}
+    mandatory = {
+        "task": task.instruction, "goals": spec.goals,
+        "business_rules": spec.business_rules, "preferences": spec.preferences,
+        "target": spec.target, "test_feedback": feedback,
+        "product_decisions": decisions or {},
+        "repository_guidance": json.loads(guidance.render() or "{}"),
+        "writable_files": task.writable_files,
+        "output_contract": {"files": {name: "COMPLETE FILE CONTENT" for name in task.writable_files}},
+        "instructions": (
+            "Return the files object only, using the exact allowed filenames. "
+            "Write concise code; omit docstrings and commentary. Existing writable files "
+            "are supplied in full. Only read-only context may be excerpted as indicated "
+            "by file_context; output files must be complete."
+        ),
+    }
+
+    def render(excerpts):
+        included = {**writable, **excerpts}
+        return json.dumps({**mandatory, "files": included, "file_context": {
+            name: {"included_chars": len(included[name]), "total_chars": len(source),
+                   "complete": len(included[name]) == len(source), "writable": name in writable}
+            for name, source in files.items()
+        }}, ensure_ascii=False)
+
+    try:
+        return bounded_prompt(render, sources, label=f"Factory task {task.id}")
+    except GuidanceError as exc:
+        raise GuidanceError(
+            f"{exc} Existing writable files must fit in full because Factory replaces "
+            "complete files. Use smaller writable files or the patch-based orchestrator."
+        ) from exc
+
+
 async def run_factory(spec_path: Path, root: Path, api_url: str, *, dry_run=False) -> dict:
     started = time.monotonic()
     spec = FactorySpec.model_validate(tomllib.loads(spec_path.read_text()))
@@ -227,9 +284,18 @@ async def run_factory(spec_path: Path, root: Path, api_url: str, *, dry_run=Fals
     guidance = {task.id: repository_guidance.load(task.writable_files, spec.skills)
                 for task in spec.ordered_tasks()}
     provenance = {task_id: bundle.provenance() for task_id, bundle in guidance.items()}
+    # Size every known task before creating a worktree, run evidence, or a client.
+    # Reserve the largest declared answer per question; runtime feedback is
+    # checked again when the next attempt's exact prompt is constructed.
+    decisions = {question.id: max(question.options, key=lambda value: len(json.dumps(value, ensure_ascii=False)))
+                 for question in spec.questions}
+    preflight = {task.id: build_factory_prompt(spec, task, root, guidance[task.id],
+                                               decisions=decisions)
+                 for task in spec.ordered_tasks() if not task.verification_only}
     if dry_run:
         return {"status": "planned", "spec": spec.model_dump(), "inference": "local",
-                "publishes": False, "guidance": provenance}
+                "publishes": False, "guidance": provenance,
+                "prompt_chars": {task_id: len(prompt.content) for task_id, prompt in preflight.items()}}
     if _git(root, "status", "--porcelain"):
         raise ValueError("Factory requires a clean committed project; commit the spec and acceptance gates first")
     run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
@@ -334,20 +400,10 @@ async def run_factory(spec_path: Path, root: Path, api_url: str, *, dry_run=Fals
                     attempt_report = {"attempt": attempt, "gates": []}
                     task_report["attempts"].append(attempt_report)
                     await save_report()
-                    context = {name: _path(work, name).read_text()[:20_000]
-                               for name in dict.fromkeys(task.writable_files + task.context_files if task.context_files is not None else spec.writable_files + spec.context_files)
-                               if _path(work, name).is_file()}
-                    prompt = json.dumps({"task": task.instruction, "goals": spec.goals,
-                                         "business_rules": spec.business_rules, "preferences": spec.preferences,
-                                         "target": spec.target, "files": context, "test_feedback": feedback,
-                                         "product_decisions": report.get("answers", {}),
-                                         "repository_guidance": json.loads(guidance[task.id].render() or "{}"),
-                                         "writable_files": task.writable_files,
-                                         "output_contract": {"files": {name: "COMPLETE FILE CONTENT" for name in task.writable_files}},
-                                         "instructions": "Return the files object only, using the exact allowed filenames. Write concise code; omit docstrings and commentary."})
-                    if len(prompt) > 32_768:
-                        raise GuidanceError("Factory task context exceeds the 32768-character query limit; "
-                                            "reduce context files or selected skills")
+                    prompt = build_factory_prompt(
+                        spec, task, work, guidance[task.id], feedback=feedback,
+                        decisions=report.get("answers", {}),
+                    ).content
                     prefix = f"{task.id}-{attempt}"
                     (evidence / f"{prefix}-prompt.json").write_text(prompt)
                     try:

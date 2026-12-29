@@ -78,6 +78,7 @@ jobs:
             tests/test_classifier_lut.py \
             tests/test_orchestrator_patches.py \
             tests/test_repo_guidance.py \
+            tests/test_guidance_context.py \
             tests/test_swebench_patch.py \
             --cov=router \
             --cov-report=term-missing \

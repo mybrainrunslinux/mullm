@@ -39,6 +39,18 @@ the same run. The orchestrator preserves instructions in retry, TDD and synthesi
 requests rather than truncating them to the legacy 1,500-character project summary.
 Existing `CLAUDE.md`, `MULLM.md` and other legacy summaries still work separately.
 
+Prompt construction measures the exact serialized request against the existing
+32,768-character content limit. Factory preflights known tasks before creating
+a worktree or contacting the server, including in dry-run. Guidance, task
+requirements and existing writable-file contents remain complete. Only read-only
+context can become a labeled excerpt. If a writable file cannot fit, use smaller
+files or patch-based orchestration; Factory must not replace an unseen file tail.
+Orchestrator integration also requires complete generated components rather than
+clipping them to a fixed size. Later feedback or generated content may exceed
+the limit after work has begun; each request is checked again and oversized
+integration is refused. This does not predict future model output size or undo
+already completed component work.
+
 ## Discover and select local skills
 
 Create a package in `.agents/skills/<name>/SKILL.md` or
