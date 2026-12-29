@@ -128,6 +128,14 @@ test("projects Factory records to counts and IDs without arbitrary text or priva
   await assert.rejects(f.bridge.preview("mullm_inspect_factory_run", { run_id: "missing" }), /not found/);
 });
 
+test("preserves the known Factory needs_human status without exposing its decision", async () => {
+  const f = fixture("draft", () => Response.json({ runs: [{ run_id: "paused", status: "needs_human", decision: "private" }] }));
+  await f.bridge.enable();
+  const result = await f.bridge.preview("mullm_inspect_factory_run", { run_id: "paused" });
+  assert.equal(result.run.status, "needs_human");
+  assert.doesNotMatch(JSON.stringify(result), /private|decision/);
+});
+
 test("limits list output and rejects malformed server records", async () => {
   const f = fixture("draft", () => Response.json({ runs: Array.from({ length: 100 }, (_, i) => ({ run_id: `run_${i}` })) }));
   await f.bridge.enable();

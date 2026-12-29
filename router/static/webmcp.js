@@ -8,7 +8,7 @@
   const RUN_ID = /^[a-zA-Z0-9_-]{1,100}(?![\s\S])/;
   const STATUSES = new Set([
     "planned", "pending", "running", "passed", "accepted", "stopped",
-    "failed", "cancelled", "rejected", "blocked", "skipped", "unknown",
+    "failed", "cancelled", "rejected", "blocked", "needs_human", "skipped", "unknown",
   ]);
   const ROUTES = Object.freeze({ capabilities: "/api/plugins", runs: "/api/factory/runs" });
   const objectSchema = (properties, required = Object.keys(properties)) => ({
