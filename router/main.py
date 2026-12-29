@@ -5638,7 +5638,7 @@ async def _tts_synthesize_bytes(body: dict[str, Any]) -> tuple[bytes, str]:
         speed = float(body.get("rate", 1.0))
         if not isfinite(speed):
             raise ValueError
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise HTTPException(status_code=400, detail="rate must be a finite number") from None
     fmt     = str(body.get("format") or "mp3").lower()
 
@@ -5717,6 +5717,7 @@ async def tts_batch(request: Request):
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="Speech batch must be an object")
     rows = body.get("items")
+    from_csv = not isinstance(rows, list)
     if not isinstance(rows, list):
         csv_text = str(body.get("csv") or "").strip()
         if not csv_text:
@@ -5748,10 +5749,24 @@ async def tts_batch(request: Request):
             continue
         payload = {
             **defaults,
-            **{k: v for k, v in raw.items() if k in {"backend", "voice", "rate", "format"} | optional_fields},
+            **{k: v for k, v in raw.items()
+               if k in {"backend", "voice", "rate", "format"} | optional_fields
+               and not (from_csv and v == "")},
             "text": text,
         }
         try:
+            if from_csv:
+                # CSV cells are text; retain strict numeric types for JSON callers.
+                try:
+                    for field, converter in (("rate", float), ("max_output_tokens", int)):
+                        if field in raw and raw[field] != "":
+                            payload[field] = converter(raw[field])
+                    if raw.get("voice_settings"):
+                        if len(raw["voice_settings"]) > 2048:
+                            raise ValueError
+                        payload["voice_settings"] = json.loads(raw["voice_settings"])
+                except (TypeError, ValueError, OverflowError):
+                    raise HTTPException(status_code=400, detail="Invalid CSV rate, max_output_tokens or voice_settings") from None
             audio, media = await _tts_synthesize_bytes(payload)
         except HTTPException as exc:
             results.append({"index": idx, "ok": False, "error": str(exc.detail)})

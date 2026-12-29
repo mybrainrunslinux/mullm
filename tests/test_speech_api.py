@@ -16,7 +16,8 @@ def request_body(body):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [None, [], {"backend": []}, {"backend": "kokoro", "text": 12},
-                                      {"backend": "kokoro", "text": "test", "rate": "nan"}])
+                                      {"backend": "kokoro", "text": "test", "rate": "nan"},
+                                      {"backend": "kokoro", "text": "test", "rate": 10**400}])
 async def test_invalid_speech_dispatch_is_a_client_error(body):
     with pytest.raises(HTTPException) as exc:
         await main._tts_synthesize_bytes(body)
@@ -73,3 +74,36 @@ async def test_discovery_uses_package_metadata_without_importing_model(monkeypat
     monkeypatch.setattr(importlib, "import_module", lambda _: pytest.fail("Discovery must not import Kokoro"))
     result = await main.tts_backends()
     assert next(b for b in result["backends"] if b["name"] == "kokoro")["available"]
+
+
+@pytest.mark.asyncio
+async def test_csv_speech_controls_normalize_at_csv_boundary(monkeypatch):
+    seen = []
+
+    async def synth(body):
+        seen.append(body)
+        parsed = speech.parse_request(body)
+        assert parsed.rate == 1.0 and parsed.max_output_tokens == 100
+        return b"audio", "audio/wav"
+
+    monkeypatch.setattr(main, "_tts_synthesize_bytes", synth)
+    result = await main.tts_batch(request_body({"backend": "openai", "model": speech.REALTIME_MODEL,
+        "csv": "name,text,rate,max_output_tokens\nwelcome,Hi,1.0,100\nbad,Hello,no,100"}))
+    assert result["items"][0]["ok"] is True
+    assert result["items"][1]["ok"] is False
+    assert len(seen) == 1
+    assert seen[0]["rate"] == 1.0
+    assert seen[0]["max_output_tokens"] == 100
+
+
+@pytest.mark.asyncio
+async def test_json_batch_does_not_coerce_numeric_strings(monkeypatch):
+    async def synth(body):
+        speech.parse_request(body)
+        pytest.fail("JSON numeric strings must be rejected")
+
+    monkeypatch.setattr(main, "_tts_synthesize_bytes", synth)
+    result = await main.tts_batch(request_body({"backend": "openai", "model": speech.REALTIME_MODEL,
+        "items": [{"text": "Hi", "rate": "1.0"}]}))
+    assert result["items"][0]["ok"] is False
+    assert "rate must be a number" in result["items"][0]["error"]
