@@ -1,5 +1,7 @@
 """First-party model catalog, documentation reviewed 2026-11-05.
 
+Google Carbon/Neon and the Argon retirement rechecked 2026-12-28.
+
 Sources and rollout limitations: docs/MODELS.md. Prices are USD / million
 standard tokens. Long-context rates are applied by standard_cost().
 """
@@ -17,6 +19,10 @@ FRONTIER_MODELS = {
     # Google list prices after introductory offers; standard_cost applies dated offers.
     "gemini-3.5-flash-lite": ("google", 0.30, 2.50, 1_048_576),
     "gemini-3.8-flash": ("google", 1.50, 7.50, 1_048_576),
+    "gemini-4-carbon": ("google", 4.00, 20.00, 1_048_576),
+    "gemini-4-neon": ("google", 3.00, 15.00, 1_048_576),
+    # Retain legacy pricing for historical logs and explicit old configurations.
+    # New projects cannot call Argon; current defaults and aliases use Carbon.
     "gemini-4-argon": ("google", 4.00, 20.00, 1_048_576),
     # Peak, uncached rates are conservative across DeepSeek's time-of-day tariffs.
     "deepseek-flash": ("deepseek", 0.30, 1.20, 1_000_000),

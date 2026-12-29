@@ -183,13 +183,14 @@ mullm --tier cloud_full "complex question"     # force a specific tier
 The tier router directly supports Anthropic, OpenAI, Google, DeepSeek, GLM,
 and Cerebras. Additional providers have backend/gateway integrations; these
 are not all interchangeable with the tier router. Keys are optional.
-Model documentation reviewed 2026-11-05; account availability varies.
+Model documentation reviewed 2026-11-05, with Google Carbon/Neon updated
+2026-12-28; account availability varies.
 
 | Provider | Models Available | Pricing Tier |
 |---|---|---|
 | **Anthropic** | Haiku / Sonnet / Opus 5.5 · Fable 5.1 | Low → High |
 | **OpenAI** | GPT-6 Luna / Astra · GPT-6.1 Sol / Terra | Low → High |
-| **Google** | Gemini 3.5 Flash-Lite · 3.8 Flash · 4 Argon | Low → High |
+| **Google** | Gemini 3.5 Flash-Lite · 3.8 Flash · 4 Neon / Carbon | Low → High |
 | **DeepSeek** | V4.1 Flash (`deepseek-flash`) · V4 Pro | Low |
 | **Cerebras** | GPT OSS 120B · Qwen 3.8 27B | Low |
 | **Mistral** | Mistral Small · Large | Low → Medium |

@@ -801,7 +801,7 @@ class Settings(BaseSettings):
     cloud_power_model_openai: str     = "gpt-6-astra"
     cloud_cheap_model_google: str     = "gemini-3.5-flash-lite"
     cloud_full_model_google: str      = "gemini-3.8-flash"
-    cloud_power_model_google: str     = "gemini-4-argon"
+    cloud_power_model_google: str     = "gemini-4-carbon"
     cloud_cheap_model_cerebras: str   = "gpt-oss-120b"
     cloud_full_model_cerebras: str    = "gpt-oss-120b"
     cloud_power_model_cerebras: str   = "gpt-oss-120b"

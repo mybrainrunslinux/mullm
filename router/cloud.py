@@ -592,7 +592,7 @@ MODEL_IDS: dict[str, str] = {
     "claude-opus":   "claude-opus-5-5",
     "claude-fable":  "claude-fable-5-1",
     "gemini-flash":  "gemini-3.8-flash",
-    "gemini-pro":    "gemini-4-argon",
+    "gemini-pro":    "gemini-4-carbon",
     # All canonical IDs map to themselves
     **{k: k for k in CLOUD_MODEL_PRICING},
 }

@@ -87,16 +87,25 @@ def test_google_price_changes_are_dated(model, before, after, old, new):
     assert cost(after) == new
 
 
-async def test_google_raw_bills_thinking_and_omits_argon_sampling(monkeypatch):
+@pytest.mark.parametrize("model", ["gemini-4-argon", "gemini-4-carbon", "gemini-4-neon"])
+async def test_google_raw_bills_thinking_and_omits_frontier_sampling(monkeypatch, model):
     response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
         "candidates": [{"content": {"parts": [{"text": "answer"}]}}],
         "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5, "thoughtsTokenCount": 20}})
     post = AsyncMock(return_value=response)
     monkeypatch.setattr(cloud, "_get_client", lambda: SimpleNamespace(post=post))
     monkeypatch.setattr(cloud, "_provider_key", lambda _: "test")
-    result = await cloud._raw_google("test", "gemini-4-argon", 128)
+    result = await cloud._raw_google("test", model, 128)
     assert result["tokens_out"] == 25
+    assert f"/models/{model}:generateContent" in post.call_args.args[0]
+    assert result["cost"] == pytest.approx(cloud._pricing_cost(model, 10, 25))
     assert "temperature" not in post.call_args.kwargs["json"]["generationConfig"]
+
+
+@pytest.mark.parametrize("model,total", [("gemini-4-carbon", 24), ("gemini-4-neon", 18)])
+def test_current_google_prices_and_default_alias(model, total):
+    assert cloud._pricing_cost(model, 1_000_000, 1_000_000) == total
+    assert cloud.MODEL_IDS["gemini-pro"] == "gemini-4-carbon"
 
 
 @pytest.mark.parametrize("provider,base,model,path", [
