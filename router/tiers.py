@@ -23,6 +23,7 @@ import os
 import re
 import time
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 
 import httpx
 
@@ -435,7 +436,6 @@ async def stream_local(
     intent: IntentObject,
 ) -> AsyncIterator[str]:
     """Hold the same admission slot for the entire local output stream."""
-    from contextlib import aclosing
     from router.inference_queue import local_queue
     async with local_queue().slot(request.session_id):
         async with aclosing(_stream_local_unqueued(request, intent)) as source:
@@ -456,13 +456,14 @@ async def _stream_local_unqueued(
         if backend is None:
             raise RuntimeError(f"Local backend '{backend_name}' is not registered")
         temperature = request.temperature if request.temperature is not None else scorer.default_temperature(intent)
-        async for chunk in backend.stream(
+        async with aclosing(backend.stream(
             _messages_from_request(request),
             model=request.model_override,
             temperature=temperature,
             max_tokens=4096,
-        ):
-            yield chunk
+        )) as chunks:
+            async for chunk in chunks:
+                yield chunk
         return
 
     from router.policy import require_inference_allowed

@@ -234,3 +234,29 @@ async def test_http_capacity_error_and_status_contract(monkeypatch):
             assert response.status_code == 200
             assert response.json()["active"] == 1
             assert "private" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_registered_backend_closes_before_admission_slot_is_released(monkeypatch):
+    from types import SimpleNamespace
+    from router import tiers
+    from router.models import QueryRequest
+
+    queue = InferenceQueue()
+    closed = asyncio.Event()
+
+    async def generate(*args, **kwargs):
+        try:
+            yield "first"
+        finally:
+            assert queue.snapshot()["active"] == 1
+            closed.set()
+
+    monkeypatch.setattr("router.inference_queue.local_queue", lambda: queue)
+    monkeypatch.setattr(tiers, "_select_registered_local_backend", lambda: "test")
+    monkeypatch.setattr(tiers, "get_backend", lambda _: SimpleNamespace(stream=generate))
+    request = QueryRequest(content="Synthetic stream", temperature=0.1)
+    async with aclosing(tiers.stream_local(request, None)) as chunks:
+        assert await anext(chunks) == "first"
+    assert closed.is_set()
+    assert queue.snapshot()["active"] == 0
