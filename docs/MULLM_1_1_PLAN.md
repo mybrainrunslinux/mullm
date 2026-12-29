@@ -271,9 +271,9 @@ Do not copy its broad upper-bound changes without exercising the affected paths.
 The baseline test run also surfaced a Starlette TestClient/httpx deprecation;
 evaluate that with the web/test dependency family rather than suppressing it.
 
-The stale CodeQL proposal in PR #9 is replaced in this branch with verified
-v4.39.7 full-commit pins in both SARIF upload steps. Close it as superseded when
-this replacement is published for review. Keep security fixes separate, retain the minor/patch
+The stale CodeQL proposal in PR #9 is closed without merging, superseded by
+[development PR #24](https://github.com/mybrainrunslinux/mullm/pull/24) with verified
+v4.39.7 full-commit pins in both SARIF upload steps. Keep security fixes separate, retain the minor/patch
 groups, and leave Dependabot security extras disabled as requested. Issue #22 and
 the January 3 Pillow reminder remain the current advisory follow-up.
 

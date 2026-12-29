@@ -19,6 +19,14 @@ Hosted `*-latest` runner labels are mutable. Consult each job's setup log for
 the exact OS image and architecture; do not infer Apple Silicon, Windows GPU,
 CUDA, Metal, audio-device, or browser compatibility from these labels.
 
+The first [1.1 platform run](https://github.com/mybrainrunslinux/mullm/actions/runs/52444646277)
+at `5f6acb8` added guidance and queue checks. Windows reported 78 passed, 5 skipped,
+and one failure: skill scope provenance used backslashes instead of the manifest's
+portable forward-slash representation. Commit `5b8ee8c` fixes that serialization;
+the next native run must verify it. This is a recorded development finding, not a
+dependency/driver failure or a reason to remove the Windows check. Subsequent
+run results are linked on [PR #24](https://github.com/mybrainrunslinux/mullm/pull/24).
+
 The current Dockerfile builds a Python 3.12 slim image, runs as UID 1001, stores
 state under `/data`, and configures a separate Ollama endpoint. The smoke script
 disables cloud inference and forces its query to groundtruth. It does not load a
