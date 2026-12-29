@@ -65,12 +65,45 @@ async def test_anthropic_frontier_payload(monkeypatch, model):
 
 @pytest.mark.parametrize("model,limit,multiplier", [
     ("gpt-6-astra", 272_000, 2), ("gpt-6.1-sol", 272_000, 2),
+    ("gpt-6.3-astra", 272_000, 2), ("gpt-6.2-sol", 272_000, 2),
     ("claude-haiku-5-5", 100_000, 5),
 ])
 def test_long_context_billing_boundary(model, limit, multiplier):
     rate = CLOUD_MODEL_PRICING[model]["cost_per_m_input"]
     assert cloud._pricing_cost(model, limit, 0) == pytest.approx(limit * rate / 1e6)
     assert cloud._pricing_cost(model, limit + 1, 0) == pytest.approx((limit + 1) * rate * multiplier / 1e6)
+
+
+def test_anthropic_collects_all_public_text_and_omits_nontext_blocks():
+    assert cloud._anthropic_text([
+        {"type": "thinking", "thinking": "private"},
+        {"type": "text", "text": "First. "},
+        {"type": "tool_use", "input": {"untrusted": "data"}},
+        SimpleNamespace(type="text", text="Second."),
+    ]) == "First. Second."
+
+
+@pytest.mark.parametrize("model", ["claude-sonnet-5-6", "claude-opus-5-6"])
+async def test_claude56_raw_preserves_budget_and_omits_unsupported_sampling(monkeypatch, model):
+    response = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
+        "content": [{"type": "thinking", "thinking": "private"}, {"type": "text", "text": "answer"}],
+        "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 20}})
+    post = AsyncMock(return_value=response)
+    monkeypatch.setattr(cloud, "_get_client", lambda: SimpleNamespace(post=post))
+    monkeypatch.setattr(cloud, "_provider_key", lambda _: "test")
+    result = await cloud._raw_anthropic("question", model, 128, 0.2, "system")
+    assert result["text"] == "answer"
+    assert post.call_args.kwargs["json"] == {
+        "model": model, "max_tokens": 128, "system": "system",
+        "messages": [{"role": "user", "content": "question"}],
+    }
+    assert result["cost"] > 0
+
+
+def test_new_models_have_explicit_qualification_and_retention_metadata():
+    for model in ("gpt-6.2-sol", "gpt-6.3-astra", "claude-sonnet-5-6", "claude-opus-5-6"):
+        assert CLOUD_MODEL_PRICING[model]["qualification"] == "mocked_text_contract"
+    assert "30-day retention" in CLOUD_MODEL_PRICING["claude-opus-5-6"]["data_handling"]
 
 
 @pytest.mark.parametrize("model,before,after,old,new", [

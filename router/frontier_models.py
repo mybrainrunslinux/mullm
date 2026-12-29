@@ -1,6 +1,7 @@
 """First-party model catalog, documentation reviewed 2026-11-05.
 
-Google Carbon/Neon and the Argon retirement rechecked 2026-12-28.
+Astra 6.3, Sol 6.2, Claude 5.6, Google Carbon/Neon and the Argon
+retirement rechecked 2026-12-28. Catalog inclusion is not live qualification.
 
 Sources and rollout limitations: docs/MODELS.md. Prices are USD / million
 standard tokens. Long-context rates are applied by standard_cost().
@@ -12,9 +13,13 @@ FRONTIER_MODELS = {
     "gpt-6.1-terra": ("openai", 1.00, 5.00, 1_050_000),
     "gpt-6.1-sol": ("openai", 2.00, 10.00, 1_050_000),
     "gpt-6-astra": ("openai", 10.00, 50.00, 1_050_000),
+    "gpt-6.2-sol": ("openai", 2.00, 10.00, 1_050_000),
+    "gpt-6.3-astra": ("openai", 8.00, 40.00, 1_050_000),
     "claude-haiku-5-5": ("anthropic", 0.10, 0.50, 1_000_000),
     "claude-sonnet-5-5": ("anthropic", 2.00, 10.00, 1_000_000),
     "claude-opus-5-5": ("anthropic", 4.00, 20.00, 1_000_000),
+    "claude-sonnet-5-6": ("anthropic", 2.00, 10.00, 1_000_000),
+    "claude-opus-5-6": ("anthropic", 4.00, 20.00, 1_000_000),
     "claude-fable-5-1": ("anthropic", 10.00, 50.00, 1_000_000),
     # Google list prices after introductory offers; standard_cost applies dated offers.
     "gemini-3.5-flash-lite": ("google", 0.30, 2.50, 1_048_576),
@@ -35,11 +40,29 @@ FRONTIER_MODELS = {
     "qwen-3.8-27b": ("cerebras", 0.99, 1.49, 131_072),
 }
 
+# Metadata is descriptive, not permission to change account retention or budgets.
+MODEL_NOTES = {
+    "gpt-6.2-sol": {"reviewed_on": "2026-12-28", "transport": "responses",
+                    "qualification": "mocked_text_contract",
+                    "source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol"},
+    "gpt-6.3-astra": {"reviewed_on": "2026-12-28", "transport": "responses",
+                      "qualification": "mocked_text_contract",
+                      "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra"},
+    "claude-sonnet-5-6": {"reviewed_on": "2026-12-28", "transport": "messages",
+                         "qualification": "mocked_text_contract",
+                         "source": "https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide"},
+    "claude-opus-5-6": {"reviewed_on": "2026-12-28", "transport": "messages",
+                       "qualification": "mocked_text_contract",
+                       "source": "https://platform.claude.com/docs/en/models/opus-5-6/migration-guide",
+                       "data_handling": "Covered Model: requires 30-day retention or provider-approved ZDR eligibility. Review account terms before selecting.",
+                       "data_handling_source": "https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements"},
+}
+
 
 def catalog() -> dict[str, dict]:
     return {
         model: {"provider": provider, "cost_per_m_input": inp,
-                "cost_per_m_output": out, "max_context": context}
+                "cost_per_m_output": out, "max_context": context, **MODEL_NOTES.get(model, {})}
         for model, (provider, inp, out, context) in FRONTIER_MODELS.items()
     }
 

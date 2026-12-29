@@ -8071,10 +8071,12 @@ body.theme-neon [class*="pill"] { box-shadow: 0 0 8px currentColor; }
         anthropic: [
           "claude-haiku-5-5",
           "claude-sonnet-5-5",
+          "claude-sonnet-5-6",
           "claude-opus-5-5",
+          "claude-opus-5-6",
           "claude-fable-5-1",
         ],
-        openai: ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra"],
+        openai: ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.3-astra"],
         google: ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-neon", "gemini-4-carbon"],
       };
       let PROVIDER_TIER_MODELS = {};
@@ -8094,6 +8096,10 @@ body.theme-neon [class*="pill"] { box-shadow: 0 0 8px currentColor; }
           const opt = document.createElement("option");
           opt.value = m;
           opt.textContent = m.toUpperCase();
+          if (m === "claude-opus-5-6") {
+            opt.textContent += " · REVIEW RETENTION";
+            opt.title = "Requires 30-day retention or provider-approved zero-retention eligibility. Review your Anthropic workspace before use.";
+          }
           modelSelect.appendChild(opt);
         });
       }
@@ -8149,6 +8155,11 @@ body.theme-neon [class*="pill"] { box-shadow: 0 0 8px currentColor; }
         populateModelSelect(p);
         if (providerSelect.selectedOptions[0]?.disabled) {
           showToast("Add an API key for " + p + " in Setup before using this provider.", "warn");
+        }
+      });
+      modelSelect.addEventListener("change", () => {
+        if (modelSelect.value === "claude-opus-5-6") {
+          showToast("Opus 5.6 requires 30-day retention or Anthropic-approved ZDR eligibility. Review your workspace terms before sending data.", "warn");
         }
       });
       populateModelSelect(providerSelect.value);

@@ -39,6 +39,39 @@ Pricing assumes standard service; cache write/read accounting, fast modes,
 regional premiums, and tool fees still need dedicated accounting before use.
 See [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing).
 
+### Explicit model additions — December 28, 2026
+
+The 1.1 catalog and Chat picker add these standard text options:
+
+| Model | Input / output USD per million tokens | Text transport |
+| --- | --- | --- |
+| [`gpt-6.3-astra`](https://developers.openai.com/api/docs/models/gpt-6.3-astra) | $8 / $40 | Responses |
+| [`gpt-6.2-sol`](https://developers.openai.com/api/docs/models/gpt-6.2-sol) | $2 / $10 | Responses |
+| [`claude-sonnet-5-6`](https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide) | $2 / $10 | Messages |
+| [`claude-opus-5-6`](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide) | $4 / $20 | Messages |
+
+These additions retain working defaults and explicit operator choices. Select a
+model in Chat, use `model_override` with an explicit cloud tier, or set the
+appropriate `MULLM_CLOUD_*_MODEL_*` variable. No Sol 6.3 ID was verified. No SDK
+version, request deadline, token limit, or automatic paid fallback was changed.
+
+Existing adapters omit unsupported sampling parameters and preserve the requested
+output allowance. Astra and Sol retain long-context surcharges above 272,000
+input tokens. Claude 5.6 thinking is always enabled by the provider; its billed
+output includes reasoning and a small allowance may leave no visible answer.
+The adapter collects all public text blocks without exposing thinking blocks.
+
+Opus 5.6 is a [Covered Model](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements):
+it requires 30-day retention or provider-approved ZDR eligibility. Review your
+account/workspace terms before selecting it. muLLM does not change retention
+settings, claim ZDR eligibility, or switch the power default to this model.
+The picker labels this requirement and the pricing catalog exposes its source.
+
+Validation covers mocked SDK/raw-HTTP text payloads and standard token accounting.
+It does **not** certify account access, real latency, tool conversations, new
+multimodal features, cache fees, or live model quality. The earlier November paid
+checks above do not qualify these December additions. No paid calls were made.
+
 ### Google retirement update — December 28, 2026
 
 Google has retired `gemini-4-argon` for new projects; existing projects are
