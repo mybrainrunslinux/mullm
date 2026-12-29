@@ -453,4 +453,7 @@ muLLM is developed and stewarded by **0101 Technology LLC** (Oregon, USA). See [
 [Runtime privacy, deadlines, and model verification](docs/RUNTIME_GUARDS.md) · [Software Factory mode](docs/SOFTWARE_FACTORY.md).
 [Current models and custom classifiers](docs/MODELS.md) · [Upgrade guide](docs/UPGRADING.md).
 
+[muLLM 1.1 development scope](docs/MULLM_1_1_PLAN.md) covers model maintenance,
+existing tool and mode interoperability, small-model routing, and worker recovery.
+
 Software Factory: `mullm --factory factory.toml`; [configuration and acceptance gates](docs/SOFTWARE_FACTORY.md).
