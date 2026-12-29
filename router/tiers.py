@@ -354,6 +354,16 @@ async def run_local(
     request: QueryRequest,
     intent: IntentObject,
 ) -> PipelineResult:
+    """Admit local inference before model selection, eviction, or generation."""
+    from router.inference_queue import local_queue
+    async with local_queue().slot(request.session_id):
+        return await _run_local_unqueued(request, intent)
+
+
+async def _run_local_unqueued(
+    request: QueryRequest,
+    intent: IntentObject,
+) -> PipelineResult:
     """Execute local Ollama inference (non-streaming)."""
     t0 = time.monotonic()
     backend_name = _select_registered_local_backend()
@@ -421,6 +431,19 @@ async def run_local(
 
 
 async def stream_local(
+    request: QueryRequest,
+    intent: IntentObject,
+) -> AsyncIterator[str]:
+    """Hold the same admission slot for the entire local output stream."""
+    from contextlib import aclosing
+    from router.inference_queue import local_queue
+    async with local_queue().slot(request.session_id):
+        async with aclosing(_stream_local_unqueued(request, intent)) as source:
+            async for chunk in source:
+                yield chunk
+
+
+async def _stream_local_unqueued(
     request: QueryRequest,
     intent: IntentObject,
 ) -> AsyncIterator[str]:
@@ -810,8 +833,12 @@ async def execute_pipeline(
     quality_escalated = False
 
     if selected_tier == TierLabel.LOCAL:
+        from router.inference_queue import QueueFullError, QueueTimeoutError
         try:
             result = await run_local(request, intent)
+        except (QueueFullError, QueueTimeoutError):
+            # Congestion is not a model failure and must not trigger paid fallback.
+            raise
         except (RuntimeError, httpx.TransportError):
             if not request.allow_cloud_escalation:
                 raise

@@ -51,6 +51,7 @@ jobs:
             tests/test_factory_api.py \
             tests/test_factory_templates.py \
             tests/test_spend_guard.py \
+            tests/test_inference_queue.py \
             tests/test_release_guards.py \
             tests/test_local_startup.py \
             tests/test_chat_safety.py \

@@ -863,6 +863,13 @@ class Settings(BaseSettings):
     # ── Misc ──────────────────────────────────────────────────
     request_timeout_seconds: float = Field(default=29.0, gt=0, le=29.0)
     max_concurrent_queries: int = Field(default=32, ge=1, le=1024)
+    # Local text admission; configured at startup, independent of cloud requests.
+    local_queue_concurrency: int = Field(default=1, ge=1, le=64)
+    local_queue_max_pending: int = Field(default=32, ge=0, le=4096)
+    local_queue_per_session: int = Field(default=1, ge=1, le=64)
+    local_queue_max_pending_per_session: int = Field(default=4, ge=1, le=1024)
+    local_queue_wait_seconds: float = Field(default=10.0, gt=0, le=25.0)
+    local_queue_policy: Literal["fifo", "session_fair"] = "session_fair"
     disable_cloud: bool = Field(default=False, validation_alias=AliasChoices("DISABLE_CLOUD", "MULLM_DISABLE_CLOUD"))
 
     @field_validator("port")

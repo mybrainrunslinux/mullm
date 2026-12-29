@@ -31,7 +31,7 @@ import time
 import zipfile
 from collections import defaultdict, deque
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -52,6 +52,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from router.config import CLOUD_MODEL_PRICING, settings
+from router.inference_queue import QueueFullError, QueueTimeoutError
 from router.models import (
     ChatCompletionChoice,
     ChatCompletionRequest,
@@ -182,6 +183,12 @@ app = FastAPI(
     redoc_url="/redoc" if settings.dev_mode else None,
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(QueueFullError)
+@app.exception_handler(QueueTimeoutError)
+async def queue_capacity_error(request: Request, exc: RuntimeError):
+    return JSONResponse(status_code=429, content={"detail": str(exc)}, headers={"Retry-After": "1"})
 
 
 # Instrument FastAPI with OTel if available
@@ -809,6 +816,8 @@ async def _query_impl(request: Request, body: QueryRequest):
             status_code=status.HTTP_409_CONFLICT,
             detail="Request cancelled",
         )
+    except (QueueFullError, QueueTimeoutError) as exc:
+        raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": "1"})
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     finally:
@@ -988,14 +997,16 @@ async def query_stream(
 
     async def event_stream() -> AsyncIterator[str]:
         try:
-            async for chunk in stream_local(request, intent):
-                if cancel_event.is_set():
-                    audit_event("query.stream.cancelled", request_id=rid, session_id=session_id)
-                    yield f"data: {json.dumps({'cancelled': True, 'request_id': rid})}\n\n"
-                    break
-                # SSE format: "data: <payload>\n\n"
-                payload = json.dumps({"token": chunk, "chunk": chunk, "request_id": rid})
-                yield f"data: {payload}\n\n"
+            from router.inference_queue import cancelable_stream
+            async with aclosing(cancelable_stream(stream_local(request, intent), cancel_event)) as chunks:
+                async for chunk in chunks:
+                    payload = json.dumps({"token": chunk, "chunk": chunk, "request_id": rid})
+                    yield f"data: {payload}\n\n"
+            if cancel_event.is_set():
+                audit_event("query.stream.cancelled", request_id=rid, session_id=session_id)
+                yield f"data: {json.dumps({'cancelled': True, 'request_id': rid})}\n\n"
+        except (QueueFullError, QueueTimeoutError) as exc:
+            yield f"data: {json.dumps({'error': str(exc), 'code': 'local_queue_busy', 'retry_after': 1})}\n\n"
         except Exception as exc:
             yield f"data: {json.dumps({'error': str(exc)})}\n\n"
         finally:
@@ -1201,6 +1212,13 @@ async def routing_replay(limit: int = 100, include_test: bool = False):
         "shown": len(decisions),
         "decisions": decisions,
     }
+
+
+@app.get("/api/queue")
+async def inference_queue_status():
+    """Aggregate local text admission metrics; no prompts or session IDs."""
+    from router.inference_queue import local_queue
+    return local_queue().snapshot()
 
 
 @app.get("/api/queries/active")
