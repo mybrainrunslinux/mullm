@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from router.repo_guidance import GuidanceBundle, RepositoryGuidance
+
 try:
     import structlog
 
@@ -168,6 +170,7 @@ class Orchestrator:
         verify_cmd: str = "",
         max_retries: int = 2,
         task_timeout: int = 600,
+        skills: list[str] | None = None,
     ):
         from router.config import local_server_url
         self.api_url = (api_url or local_server_url()).rstrip("/")
@@ -178,6 +181,8 @@ class Orchestrator:
         self.task_timeout = task_timeout
         self.file_index: list[FileInfo] = []
         self.project_context: str = ""
+        self.skills = tuple(skills or ())
+        self._repository_guidance: RepositoryGuidance | None = None
         self._session_id = f"orch-{int(time.time())}"
 
     # ── File Indexer ──────────────────────────────────────────
@@ -267,6 +272,13 @@ class Orchestrator:
             return self.project_context
         # Local: short summary only
         return self.project_context[:1500] if self.project_context else ""
+
+    def guidance_for_task(self, task: Task, target_file: str = "") -> GuidanceBundle:
+        """Keep scoped instructions separate from truncated legacy project summaries."""
+        if self._repository_guidance is None:
+            self._repository_guidance = RepositoryGuidance(self.repo_root)
+        targets = task.target_files or ([target_file] if target_file else [])
+        return self._repository_guidance.load(targets, self.skills)
 
     # ── Task Parser ───────────────────────────────────────────
 
@@ -927,6 +939,19 @@ class Orchestrator:
         """
         import httpx  # type: ignore[import-untyped]
 
+        # Snapshot every declared scope before a task can modify repository files.
+        guidance_by_task = {task.id: self.guidance_for_task(task, target_file)
+                            for task in plan.tasks}
+        onefile_guidance = self.guidance_for_task(Task(id=-1, description="", target_files=[]),
+                                                 target_file) if onefile else GuidanceBundle(())
+        if dry_run:
+            for task in plan.tasks:
+                task.status = "skipped"
+            return [{"task_id": task.id, "description": task.description[:80],
+                     "tier": task.suggested_tier, "dry_run": True,
+                     "target_files": task.target_files,
+                     "guidance": guidance_by_task[task.id].provenance()} for task in plan.tasks]
+
         # ── Resume: load checkpoint and pre-mark done tasks ──
         checkpoint: dict = {}
         if resume and task_file:
@@ -1020,7 +1045,7 @@ class Orchestrator:
                 async def _run_component(label: str, group_tasks: list, idx: int) -> tuple[int, str, float]:
                     _prompt = _component_prompt(label, group_tasks, idx)
                     _pld = {
-                        "content": _prompt,
+                        "content": onefile_guidance.add_to_prompt(_prompt),
                         "source": "api",
                         "session_id": f"{self._session_id}-c{idx}",
                         "skip_cache": True,
@@ -1075,7 +1100,7 @@ class Orchestrator:
                     f"FILE: {target_file}\nOLD:\nNEW:\n<complete HTML>\n/no_think"
                 )
                 _merge_pld = {
-                    "content": _merge_prompt,
+                    "content": onefile_guidance.add_to_prompt(_merge_prompt),
                     "source": "api",
                     "session_id": f"{self._session_id}-merge",
                     "skip_cache": True,
@@ -1108,6 +1133,7 @@ class Orchestrator:
                                     "patch_status": _st,
                                     "total_cost": round(_total_cost, 4),
                                     "merge_model": _md.get("model_used", "?"),
+                                    "guidance": onefile_guidance.provenance(),
                                 })
                                 if _st == "ok":
                                     print(f"  ✅ Game assembled → {_p['file']}  total_cost=${_total_cost:.4f}", flush=True)
@@ -1118,6 +1144,7 @@ class Orchestrator:
                                 "dag_build": True, "components": len(_groups),
                                 "tasks": len(_pending), "patches_found": len(_patches),
                                 "total_cost": round(_total_cost, 4),
+                                "guidance": onefile_guidance.provenance(),
                             })
                         return results
                     else:
@@ -1188,8 +1215,11 @@ class Orchestrator:
                                 file_context_cache[task_target] = fc
                         fc = file_context_cache.get(task_target, "")
                         if fc:
-                            snippet = fc[:32000]
-                            trunc_note = f" [TRUNCATED — showing {len(snippet):,}/{len(fc):,} chars]" if len(fc) > 32000 else ""
+                            guidance_chars = len(guidance_by_task[task.id].render())
+                            context_budget = (max(0, 32_768 - guidance_chars - len(task.description) - 7000)
+                                              if guidance_chars else 32000)
+                            snippet = fc[:context_budget]
+                            trunc_note = f" [TRUNCATED — showing {len(snippet):,}/{len(fc):,} chars]" if len(fc) > context_budget else ""
                             file_ctx = f"\n\nRelevant file {task_target} ({len(fc):,} chars{trunc_note}):\n{snippet}"
 
                     # Inject repo file list to prevent hallucinated imports
@@ -1246,16 +1276,6 @@ class Orchestrator:
                 if context:
                     prompt += f"\n\nProject context:\n{context[:2000]}"
 
-                if dry_run:
-                    task.status = "skipped"
-                    return {
-                        "task_id": task.id,
-                        "description": task.description[:80],
-                        "tier": task.suggested_tier,
-                        "dry_run": True,
-                        "target_files": task.target_files,
-                    }
-
                 try:
                     payload = {
                         "content": prompt,
@@ -1289,6 +1309,9 @@ class Orchestrator:
                             print(f"     ⏫ pre-escalate {current_tier}→{new_tier} (est ~{est_s}s > {escalate_timeout}s threshold)", flush=True)
 
                     def _post(url, pld, timeout):
+                        # This boundary also covers retries and TDD requests. Copy the
+                        # payload so retries never accumulate duplicate instructions.
+                        pld = {**pld, "content": guidance_by_task[task.id].add_to_prompt(pld["content"])}
                         return httpx.post(
                             url,
                             json=pld,
@@ -1356,6 +1379,7 @@ class Orchestrator:
                             "model_used": data.get("model_used", "?"),
                             "cost": data.get("cost", 0),
                             "latency_ms": data.get("total_latency_ms", 0),
+                            "guidance": guidance_by_task[task.id].provenance(),
                         }
 
                         # Code-gen: parse and apply patches (only for actual code tasks)
@@ -1709,14 +1733,17 @@ class Orchestrator:
                     fpath = self.repo_root / file_key
                     if fpath.exists():
                         final_content = fpath.read_text(errors="replace")
+                        synthesis_guidance = self.guidance_for_task(
+                            Task(id=-1, description="", target_files=[file_key]))
+                        synthesis_budget = max(0, 24000 - len(synthesis_guidance.render()))
                         synth_prompt = (
                             f"The following file was patched by {patched_count} separate tasks. "
                             f"Review it for conflicts, duplicate code, inconsistent style, or broken logic, "
                             f"and produce a clean reconciled version.\n\n"
-                            f"FILE: {file_key}\nOLD:\n{final_content[:24000]}\nNEW:\n"
+                            f"FILE: {file_key}\nOLD:\n{final_content[:synthesis_budget]}\nNEW:\n"
                         )
                         synth_payload = {
-                            "content": synth_prompt,
+                            "content": synthesis_guidance.add_to_prompt(synth_prompt),
                             "source": "api",
                             "session_id": self._session_id,
                             "skip_cache": True,
@@ -1939,6 +1966,10 @@ class Orchestrator:
         )
 
         try:
+            relative_output = output.resolve().relative_to(self.repo_root.resolve()).as_posix()
+            prompt = self.guidance_for_task(
+                Task(id=-1, description="", target_files=[relative_output])
+            ).add_to_prompt(prompt)
             resp = httpx.post(
                 f"{api_url}/query",
                 json={"content": prompt, "force_tier": "cloud_cheap", "source": "api", "skip_cache": True},

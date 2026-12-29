@@ -366,6 +366,7 @@ async def _orchestrate_from_cli(args: argparse.Namespace) -> int:
         repo_root=os.getcwd(),
         verify_cmd=args.verify or "",
         task_timeout=args.timeout,
+        skills=getattr(args, "skills", None),
     )
     if args.orchestrate and Path(args.orchestrate).exists():
         plan = await orch.plan_from_file(args.orchestrate)
@@ -383,6 +384,8 @@ async def _orchestrate_from_cli(args: argparse.Namespace) -> int:
             "dry_run": True,
             "tasks": [task.__dict__ for task in plan.tasks],
             "estimated_cost": plan.total_estimated_cost if not tier else None,
+            "guidance": {task.id: orch.guidance_for_task(
+                task, args.target_file or "").provenance() for task in plan.tasks},
         }, indent=2))
         return 0
     results = await orch.execute(
@@ -618,6 +621,10 @@ def main():
     parser.add_argument("--factory-batch", metavar="WORKSPACE", help="Build independent factory projects with shared inference scheduling")
     parser.add_argument("--orchestrate", metavar="TASK_OR_FILE",
                         help="Plan and execute a repo task or markdown task file")
+    parser.add_argument("--skill", dest="skills", action="append", default=[], metavar="NAME",
+                        help="Select a local Agent Skill for --orchestrate (repeatable)")
+    parser.add_argument("--list-skills", action="store_true",
+                        help="List local Agent Skills metadata without loading bodies into a model")
     parser.add_argument("--code", action="store_true", help="Ask orchestrator for code patches")
     parser.add_argument("--apply", action="store_true", help="Apply orchestrator patches")
     parser.add_argument("--self-update", action="store_true",
@@ -636,6 +643,15 @@ def main():
                         help="Output file path for --onefile mode (e.g. code/ready/my-game.html)")
 
     args = parser.parse_args()
+
+    if args.skills and not args.orchestrate:
+        parser.error("--skill requires --orchestrate; Factory selects skills in its TOML contract")
+
+    if args.list_skills:
+        from router.repo_guidance import RepositoryGuidance
+        catalog = RepositoryGuidance(Path.cwd()).discover_skills()
+        print(json.dumps([skill.as_dict() for skill in catalog], indent=2))
+        return
 
     if args.version:
         from router.config import settings

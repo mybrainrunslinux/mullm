@@ -4,6 +4,12 @@
 
 muLLM Factory turns a committed project contract into small, dependent implementation tasks. Each task has a narrow write scope and executable checks. Failed checks feed the repair loop. When its attempt budget runs out, the worker asks for a decision through **Unblock** and waits.
 
+The 1.1 development branch loads scoped `AGENTS.md` for each task's writable
+files. Optional `skills = ["local-review"]` in the committed contract selects
+local Agent Skills. Guidance is snapshotted before execution and recorded by path
+and hash; it cannot change writable files, gates or spending controls. See
+[repository guidance](REPOSITORY_GUIDANCE.md).
+
 ![The live factory, with task stations and an orchestrator crane](media/factory-factory.png)
 
 [Watch the short tour](media/factory-tour.webm) · [Spec-to-game evidence](evidence/peg-bloom/README.md) · [Three marketing projects](evidence/marketing/README.md) · [Run the example](../examples/factory-peg-bloom/README.md)

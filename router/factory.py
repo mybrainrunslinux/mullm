@@ -22,6 +22,8 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from router.repo_guidance import GuidanceError, RepositoryGuidance
+
 
 class Gate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -82,6 +84,7 @@ class FactorySpec(BaseModel):
     preferences: list[str] = []
     tasks: list[str | FactoryTask] = Field(min_length=1)
     context_files: list[str] = []
+    skills: list[str] = []
     questions: list[FactoryQuestion] = []
     publish_events: bool = False
     human_intervention: bool = False
@@ -219,8 +222,14 @@ async def run_gate(root: Path, gate: Gate, log_path: Path) -> dict:
 async def run_factory(spec_path: Path, root: Path, api_url: str, *, dry_run=False) -> dict:
     started = time.monotonic()
     spec = FactorySpec.model_validate(tomllib.loads(spec_path.read_text()))
+    # Snapshot from the source checkout before generated code can change guidance.
+    repository_guidance = RepositoryGuidance(root)
+    guidance = {task.id: repository_guidance.load(task.writable_files, spec.skills)
+                for task in spec.ordered_tasks()}
+    provenance = {task_id: bundle.provenance() for task_id, bundle in guidance.items()}
     if dry_run:
-        return {"status": "planned", "spec": spec.model_dump(), "inference": "local", "publishes": False}
+        return {"status": "planned", "spec": spec.model_dump(), "inference": "local",
+                "publishes": False, "guidance": provenance}
     if _git(root, "status", "--porcelain"):
         raise ValueError("Factory requires a clean committed project; commit the spec and acceptance gates first")
     run_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
@@ -232,7 +241,8 @@ async def run_factory(spec_path: Path, root: Path, api_url: str, *, dry_run=Fals
     report = {"status": "running", "run_id": run_id, "branch": branch,
               "worktree": str(work), "source_commit": _git(root, "rev-parse", "HEAD"),
               "name": spec.name, "plan": [task.model_dump() for task in spec.ordered_tasks()],
-              "manifest_sha256": _digest(spec_path), "tasks": [], "gates": [], "artifacts": {}}
+              "manifest_sha256": _digest(spec_path), "guidance": provenance,
+              "tasks": [], "gates": [], "artifacts": {}}
     headers, verify = {}, True
     async def save_report():
         report["elapsed_seconds"] = round(time.monotonic() - started, 3)
@@ -331,9 +341,13 @@ async def run_factory(spec_path: Path, root: Path, api_url: str, *, dry_run=Fals
                                          "business_rules": spec.business_rules, "preferences": spec.preferences,
                                          "target": spec.target, "files": context, "test_feedback": feedback,
                                          "product_decisions": report.get("answers", {}),
+                                         "repository_guidance": json.loads(guidance[task.id].render() or "{}"),
                                          "writable_files": task.writable_files,
                                          "output_contract": {"files": {name: "COMPLETE FILE CONTENT" for name in task.writable_files}},
                                          "instructions": "Return the files object only, using the exact allowed filenames. Write concise code; omit docstrings and commentary."})
+                    if len(prompt) > 32_768:
+                        raise GuidanceError("Factory task context exceeds the 32768-character query limit; "
+                                            "reduce context files or selected skills")
                     prefix = f"{task.id}-{attempt}"
                     (evidence / f"{prefix}-prompt.json").write_text(prompt)
                     try:

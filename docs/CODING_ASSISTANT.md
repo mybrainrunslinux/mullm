@@ -4,6 +4,11 @@ The coding harness is included in `pip install mullm`. Use the `mullm` command;
 there is no separate `mullm-code` executable or `[code]` extra to install.
 Version 1.0.1 fixes a missing optional HTTP-client dependency in clean core installs.
 
+The 1.1 development branch adds scoped `AGENTS.md` context and explicit local
+Agent Skills: `mullm --list-skills` discovers metadata, and `--skill NAME` selects
+a skill for orchestration. See [repository guidance](REPOSITORY_GUIDANCE.md) for
+precedence, provenance, limits and the trust boundary.
+
 ## Start the inference server
 
 In one terminal, activate your muLLM environment and run:
