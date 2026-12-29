@@ -368,17 +368,17 @@ async def test_hyper_query_streams_live_pipeline_results(monkeypatch, transport)
 
 @pytest.mark.asyncio
 async def test_tts_backends_report_kokoro_cpu_default(monkeypatch, transport):
-    import importlib
+    import importlib.util
 
-    real_import_module = importlib.import_module
+    real_find_spec = importlib.util.find_spec
 
-    def fake_import_module(name, *args, **kwargs):
+    def fake_find_spec(name, *args, **kwargs):
         if name == "kokoro":
             return object()
-        return real_import_module(name, *args, **kwargs)
+        return real_find_spec(name, *args, **kwargs)
 
     monkeypatch.delenv("MULLM_KOKORO_DEVICE", raising=False)
-    monkeypatch.setattr(importlib, "import_module", fake_import_module)
+    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.get("/api/tts/backends")

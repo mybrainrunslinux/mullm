@@ -551,9 +551,31 @@
         </select>
       </label>
       <div id="backend-status" style="font-size:.75rem;color:#888;margin-top:2px;min-height:1.2em;"></div>
+      <label id="model-row" style="margin-top:8px;display:none;">
+        <span>Speech model</span>
+        <select id="model-select" aria-label="Select speech model"></select>
+      </label>
+      <p id="model-notice" role="status" style="font-size:.75rem;color:var(--muted);line-height:1.4;"></p>
       <label style="margin-top:8px;">
         <span>Voice</span>
         <select id="voice-select" aria-label="Select voice"></select>
+      </label>
+      <label id="custom-voice-row" style="margin-top:8px;display:none;">
+        <span>Account voice ID (optional)</span>
+        <input id="custom-voice-id" type="text" maxlength="128" placeholder="Use one of your ElevenLabs voice IDs" autocomplete="off">
+      </label>
+      <label id="instructions-row" style="margin-top:8px;display:none;">
+        <span>Delivery instructions</span>
+        <textarea id="speech-instructions" maxlength="1000" style="min-height:70px;" placeholder="Speak gently, with a calm and reassuring tone."></textarea>
+      </label>
+      <label id="stability-row" style="margin-top:8px;display:none;">
+        <span>ElevenLabs stability</span>
+        <select id="voice-stability" aria-label="Voice stability">
+          <option value="">Provider default</option>
+          <option value="0">Expressive (0)</option>
+          <option value="0.5">Balanced (0.5)</option>
+          <option value="1">Stable (1)</option>
+        </select>
       </label>
       <label id="format-row" style="margin-top:8px;display:none;">
         <span>Output format</span>
@@ -565,6 +587,7 @@
       <p class="voice-unavail" id="voice-unavail" style="display:none" role="alert">
         Web Speech API not available in this browser.
       </p>
+      <p style="font-size:.72rem;color:var(--muted);line-height:1.4;">Speech is AI-generated. Browser voices may use a browser vendor's service; cloud engines send the script to the selected provider.</p>
     </section>
 
     <!-- Sliders -->
@@ -619,7 +642,7 @@
   <section class="panel panel-center" aria-label="Script editor">
     <div class="section-title">Script</div>
 
-    <textarea id="script" placeholder="Type your dialogue here..."
+    <textarea id="script" maxlength="4096" placeholder="Type your dialogue here..."
               aria-label="Dialogue text to speak"
               spellcheck="true"></textarea>
 
@@ -703,11 +726,11 @@
     <section aria-labelledby="cloud-tts-heading">
       <div class="section-title" id="cloud-tts-heading">Cloud TTS</div>
       <div class="info-box" style="display:flex;flex-direction:column;gap:10px;">
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;" title="ElevenLabs — premium voices (~$0.30/1K chars). Requires ELEVENLABS_API_KEY env var.">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;" title="Requires ELEVENLABS_API_KEY and an operator-configured price ceiling. Charges depend on your plan, model and voice.">
           <span style="flex:1;font-size:.82rem;">ElevenLabs <span style="color:#c94040;font-size:.72rem;">$$</span></span>
           <input type="checkbox" id="toggle-elevenlabs" style="width:16px;height:16px;cursor:pointer;" aria-label="Enable ElevenLabs TTS">
         </label>
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;" title="OpenAI TTS — good quality ($0.015/1K chars). Requires OPENAI_API_KEY env var.">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;" title="Requires OPENAI_API_KEY. Legacy TTS retires January 6, 2027; Realtime uses token pricing and may change spoken wording.">
           <span style="flex:1;font-size:.82rem;">OpenAI TTS <span style="color:#a88d30;font-size:.72rem;">$</span></span>
           <input type="checkbox" id="toggle-openai-tts" style="width:16px;height:16px;cursor:pointer;" aria-label="Enable OpenAI TTS">
         </label>
@@ -765,6 +788,7 @@ const CHARACTERS = [
 ];
 
 const STORAGE_KEY = 'mullm_voice_studio';
+let restoringState = true;
 const HISTORY_MAX = 8;
 
 /* ── State ── */
@@ -824,8 +848,10 @@ window.addEventListener('resize', () => {
 
 /* ── LocalStorage ── */
 function saveState() {
+  if (restoringState) return;
   try {
     const data = {
+      ...(loadState() || {}),
       tone:   activeTone,
       rate:   rateSlider.value,
       pitch:  pitchSlider.value,
@@ -833,6 +859,7 @@ function saveState() {
       backend: activeBackend,
       voice:  voiceSelect.value,
       [`voice_${activeBackend}`]: voiceSelect.value,
+      [`model_${activeBackend}`]: modelSel.value,
       history: getHistory(),
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -1130,7 +1157,11 @@ function speakText(rawText) {
 }
 
 function stopSpeech() {
-  window.speechSynthesis.cancel();
+  window.speechSynthesis?.cancel();
+  serverSpeechController?.abort();
+  serverSpeechController = null;
+  if (serverAudio) { serverAudio.pause(); serverAudio = null; }
+  if (serverAudioUrl) { URL.revokeObjectURL(serverAudioUrl); serverAudioUrl = null; }
   stopRecording();
   isSpeaking = false;
   setStatus('idle');
@@ -1365,6 +1396,19 @@ const backendSel   = document.getElementById('backend-select');
 const backendStatus= document.getElementById('backend-status');
 const formatRow    = document.getElementById('format-row');
 const formatSel    = document.getElementById('format-select');
+const modelRow     = document.getElementById('model-row');
+const modelSel     = document.getElementById('model-select');
+const modelNotice  = document.getElementById('model-notice');
+const instructionRow = document.getElementById('instructions-row');
+const speechInstructions = document.getElementById('speech-instructions');
+const customVoiceRow = document.getElementById('custom-voice-row');
+const customVoiceId = document.getElementById('custom-voice-id');
+const stabilityRow = document.getElementById('stability-row');
+const stabilitySel = document.getElementById('voice-stability');
+let serverSpeechController = null;
+let serverAudio = null;
+let serverAudioUrl = null;
+let recordedServerAudioUrl = null;
 
 function extFromContentType(type) {
   const clean = (type || '').split(';')[0].trim().toLowerCase();
@@ -1418,6 +1462,7 @@ async function loadBackends() {
 }
 
 function switchBackend(name) {
+  stopSpeech();
   activeBackend = name;
   const isServer = name !== 'browser';
   formatRow.style.display = isServer ? '' : 'none';
@@ -1437,36 +1482,67 @@ function switchBackend(name) {
     // Restore saved voice pref for this backend
     const saved = loadState();
     const savedVoice = saved?.[`voice_${name}`];
-    if (savedVoice) voiceSelect.value = savedVoice;
+    if (savedVoice && [...voiceSelect.options].some(o => o.value === savedVoice)) voiceSelect.value = savedVoice;
     updateInfoVoice();
-    // Prewarm Kokoro pipeline in background so first Speak is instant
-    if (name === 'kokoro') {
-      backendStatus.textContent = '⏳ Warming up Kokoro…';
-      backendStatus.style.color = '#888';
-      const warmVoice = voiceSelect.value || 'af_heart';
-      fetch('/api/tts/synth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: 'Ready.', backend: 'kokoro', voice: warmVoice, format: 'wav' }),
-      }).then(r => {
-        if (r.ok) {
-          backendStatus.textContent = `✓ Kokoro ready${deviceLabel}`;
-          backendStatus.style.color = '#4a7c59';
-        }
-      }).catch(() => {
-        backendStatus.textContent = `✓ Kokoro (local)${deviceLabel}`;
-        backendStatus.style.color = '#4a7c59';
-      });
-    }
   } else {
     backendStatus.textContent = 'Web Speech API — browser voices only';
     backendStatus.style.color = '#888';
     populateVoices();
   }
+  const info = serverBackends.find(b => b.name === name);
+  const models = info?.models || [];
+  modelRow.style.display = models.length ? '' : 'none';
+  modelSel.replaceChildren(new Option('Choose a model…', ''));
+  models.forEach(m => modelSel.appendChild(new Option(m.label || m.id, m.id)));
+  const preferredModel = loadState()?.[`model_${name}`] || info?.default_model || '';
+  modelSel.value = models.some(m => m.id === preferredModel) ? preferredModel : '';
+  customVoiceRow.style.display = info?.custom_voice_id ? '' : 'none';
+  stabilityRow.style.display = name === 'elevenlabs' ? '' : 'none';
+  customVoiceId.value = '';
+  updateModelControls();
+  btnSpeak.disabled = !isServer && !('speechSynthesis' in window);
   saveState();
 }
 
 backendSel.addEventListener('change', () => switchBackend(backendSel.value));
+modelSel.addEventListener('change', () => { updateModelControls(); saveState(); });
+
+function updateModelControls() {
+  const info = serverBackends.find(b => b.name === activeBackend);
+  const model = info?.models?.find(m => m.id === modelSel.value);
+  instructionRow.style.display = model?.instructions ? '' : 'none';
+  modelNotice.textContent = [info?.configuration_warning, model?.warning].filter(Boolean).join(' ') ||
+    (activeBackend === 'openai' ? 'Choose a speech model. Realtime may change the spoken wording.' :
+      activeBackend === 'kokoro' ? 'Local synthesis starts when you press Speak.' : '');
+  pitchSlider.disabled = activeBackend !== 'browser';
+  pitchSlider.title = pitchSlider.disabled ? 'Pitch control is available with browser voices.' : '';
+  rateSlider.min = model?.rate_min ?? 0.3;
+  rateSlider.max = model?.rate_max ?? 2.5;
+  rateSlider.disabled = Boolean(model && model.rate_min === model.rate_max);
+  rateSlider.title = rateSlider.disabled ? 'This model controls pacing through script audio tags.' : '';
+  rateSlider.value = Math.max(Number(rateSlider.min), Math.min(Number(rateSlider.max), Number(rateSlider.value)));
+  if (model?.voices) {
+    const preferred = voiceSelect.value;
+    voiceSelect.replaceChildren();
+    model.voices.forEach(id => voiceSelect.appendChild(new Option(id, id)));
+    if (model.voices.includes(preferred)) voiceSelect.value = preferred;
+  }
+  updateInfoVoice();
+  updateSliderDisplays();
+}
+
+function providerOptions() {
+  const info = serverBackends.find(b => b.name === activeBackend);
+  const model = info?.models?.find(m => m.id === modelSel.value);
+  const options = {};
+  if (info?.models?.length) options.model = modelSel.value;
+  if (model?.instructions && speechInstructions.value.trim()) options.instructions = speechInstructions.value.trim();
+  if (activeBackend === 'elevenlabs') {
+    if (customVoiceId.value.trim()) options.voice = customVoiceId.value.trim();
+    if (stabilitySel.value !== '') options.voice_settings = {stability: Number(stabilitySel.value)};
+  }
+  return options;
+}
 voiceSelect.addEventListener('change', () => {
   if (activeBackend !== 'browser') {
     // persist per-backend voice selection
@@ -1480,6 +1556,13 @@ voiceSelect.addEventListener('change', () => {
 });
 
 async function speakViaServer(text, applyTransform) {
+  if (modelRow.style.display !== 'none' && !modelSel.value) {
+    showToast('Choose a speech model before generating audio.');
+    return;
+  }
+  stopSpeech();
+  const controller = new AbortController();
+  serverSpeechController = controller;
   const tone = TONES[activeTone] || TONES.neutral;
   const rawText = applyTransform && tone.transform ? tone.transform(text) : text;
   const fmt = formatSel.value || 'mp3';
@@ -1488,9 +1571,8 @@ async function speakViaServer(text, applyTransform) {
     voice: voiceSelect.value,
     backend: activeBackend,
     rate: parseFloat(rateSlider.value),
-    pitch: parseFloat(pitchSlider.value),
-    volume: parseFloat(volumeSlider.value),
     format: fmt,
+    ...providerOptions(),
   };
   setStatus('speaking');
   startWaveform();
@@ -1499,19 +1581,26 @@ async function speakViaServer(text, applyTransform) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal: controller.signal,
     });
     if (!resp.ok) { const e = await resp.json(); throw new Error(e.detail || resp.statusText); }
     const blob = await resp.blob();
     const actualExt = extFromContentType(resp.headers.get('Content-Type') || blob.type);
     const url  = URL.createObjectURL(blob);
     const audio = new Audio(url);
+    serverAudio = audio;
+    serverAudioUrl = url;
+    audio.volume = parseFloat(volumeSlider.value);
     audio.onended = () => {
       stopWaveform(); setStatus('idle');
       if (recMode) {
         // For server TTS, offer direct download (no mic capture needed)
         const tone = document.querySelector('.tone-btn.active')?.dataset?.tone || 'neutral';
         const ts   = new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
+        if (recordedServerAudioUrl) URL.revokeObjectURL(recordedServerAudioUrl);
+        recordedServerAudioUrl = url;
         recDl.href = url; recDl.download = `voice_${tone}_${ts}.${actualExt}`;
+        serverAudioUrl = null; // Keep the downloadable recording until replaced.
         recAudio.src = url;
         recPlayer.classList.add('show');
         recStatus.style.display = 'none';
@@ -1522,9 +1611,10 @@ async function speakViaServer(text, applyTransform) {
       recStatus.style.display = 'flex';
       recLabel.textContent = 'Captured via server — click ▶ to preview';
     }
-    audio.play();
+    await audio.play();
     addToHistory(text);
   } catch(err) {
+    if (controller.signal.aborted) return;
     stopWaveform(); setStatus('idle');
     showToast(`Server TTS error: ${err.message}`);
     backendStatus.textContent = `Error: ${err.message}`;
@@ -1535,6 +1625,10 @@ async function speakViaServer(text, applyTransform) {
 async function generateBatch() {
   if (activeBackend === 'browser') {
     showToast('Batch export requires Kokoro, OpenAI, or ElevenLabs backend');
+    return;
+  }
+  if (modelRow.style.display !== 'none' && !modelSel.value) {
+    showToast('Choose a speech model before generating audio.');
     return;
   }
   const csv = batchCsv.value.trim();
@@ -1548,6 +1642,7 @@ async function generateBatch() {
     backend: activeBackend,
     rate: parseFloat(rateSlider.value),
     format: formatSel.value || 'mp3',
+    ...providerOptions(),
   };
   btnBatch.disabled = true;
   batchStatus.textContent = 'Generating batch...';
@@ -1634,9 +1729,12 @@ function init() {
   // Browser voices (fallback)
   if ('speechSynthesis' in window) {
     populateVoices();
-    window.speechSynthesis.onvoiceschanged = populateVoices;
+    window.speechSynthesis.onvoiceschanged = () => {
+      if (activeBackend === 'browser') populateVoices();
+    };
   }
 
+  restoringState = false;
   // Detect server backends (async, non-blocking)
   loadBackends();
 
