@@ -44,6 +44,9 @@ jobs:
       - name: Type-free compile gate
         run: python -m compileall -q router
 
+      - name: WebMCP browser contract tests (no browser)
+        run: node --test tests/test_webmcp_bridge.cjs
+
       - name: Refactor-safe tests
         run: |
           python -m pytest \

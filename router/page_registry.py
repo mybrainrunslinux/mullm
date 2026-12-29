@@ -14,6 +14,7 @@ CORE_PAGES = [
     {"href": "/cost", "label": "Cost", "group": "core", "color": "#22C55E"},
     {"href": "/setup", "label": "Setup", "group": "core", "color": "#F59E0B"},
     {"href": "/classifier", "label": "Browser classifier", "group": "core", "color": "#A78BFA"},
+    {"href": "/webmcp", "label": "WebMCP", "group": "core", "color": "#8BD9DC"},
     {"href": "/translate", "label": "Translate", "group": "core", "color": "#A78BFA"},
     {"href": "/privacy", "label": "Privacy", "group": "core", "color": "#94A3B8"},
     {"href": "/security", "label": "Security", "group": "core", "color": "#EF4444"},
