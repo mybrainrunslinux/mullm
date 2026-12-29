@@ -13,7 +13,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey?style=for-the-badge)](#-quick-start)
 [![Backends](https://img.shields.io/badge/Local-TabbyAPI%20%7C%20vLLM%20%7C%20llama.cpp%20%7C%20Ollama-94A3B8?style=for-the-badge)](#-supported-providers)
-[![Security checks](https://img.shields.io/github/actions/workflow/status/mybrainrunslinux/mullm/security.yml?branch=main&style=for-the-badge&label=Security)](https://github.com/mybrainrunslinux/mullm/actions/workflows/security.yml)
+[![Security policy and advisories](https://img.shields.io/badge/Security-policy%20%26%20advisories-64748B?style=for-the-badge)](SECURITY.md)
 [![Release checks](https://img.shields.io/github/actions/workflow/status/mybrainrunslinux/mullm/release-dry-run.yml?branch=main&style=for-the-badge&label=Release%20checks)](https://github.com/mybrainrunslinux/mullm/actions/workflows/release-dry-run.yml)
 [![CI](https://img.shields.io/github/actions/workflow/status/mybrainrunslinux/mullm/ci.yml?branch=main&style=for-the-badge&label=CI)](https://github.com/mybrainrunslinux/mullm/actions/workflows/ci.yml)
 
