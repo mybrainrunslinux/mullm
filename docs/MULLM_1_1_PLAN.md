@@ -1,6 +1,6 @@
 # muLLM 1.1: reliable routing for tools and agent workloads
 
-Working proposal, December 28, 2026. Development branch: `dev-1.1`, based on
+Development plan and implementation ledger, December 28, 2026. Branch: `dev-1.1`, based on
 `main` at `7fc0586b3df193d07341736612d16488d5e6d77c` (PR #23).
 
 The release should make muLLM's existing tools, coding harness, and Software
@@ -9,6 +9,31 @@ concurrent and interrupted work. Preserve the fast local router and its optional
 installation model. The enterprise-software composition research remains a
 separate track; small-task benchmark accuracy is not evidence of enterprise
 system correctness.
+
+## Implemented development slice
+
+This branch is a reviewable 1.1 foundation, not a released or fully qualified 1.1.
+Changes use conventional commits; removed source text is recoverable through Git.
+No tracked files or binaries have been deleted, and SDK/CUDA dependencies remain
+unchanged. Model weights and running services were not migrated.
+
+| Priority | Implemented | Remaining release work |
+| --- | --- | --- |
+| Current models | Retired Argon default replaced; Astra 6.3, Sol 6.2, Sonnet/Opus 5.6 and Neon explicit choices, pricing and mocked text contracts | Account/live workload qualification, full tool/multimodal contracts and additional billing modes |
+| Existing tool/mode interoperability | Versioned, filtered [capability-group discovery](CAPABILITY_DISCOVERY.md); bundled coding module metadata corrected | Full callable-tool catalog and OpenAI tool-message/incremental streaming support |
+| WebMCP standout | [Educational page and opt-in read-only bridge](WEBMCP.md), bounded fixed-origin reads, two isolated browser API bindings | Real experimental-browser qualification; no mutating tools in this slice |
+| Repository instructions and skills | [Scoped AGENTS.md and explicit SKILL.md selection](REPOSITORY_GUIDANCE.md), bounded snapshots, provenance and preserved acceptance controls | Broader skill metadata compatibility and native platform validation |
+| Household concurrency | [Configurable fair local-text queue](QUEUEING.md), bounded waits, cancellation, aggregate status, no congestion-driven cloud fallback | Authenticated tenant quotas, shared multi-process/multi-cluster ownership and GPU load measurements |
+| Small models / replay / specialist groundwork | [Offline comparison](CLASSIFIER_EVALUATION.md) of paired recorded predictions, grouped split checks, abstention and critical errors, observed/estimated separation | Consented real dataset, actual candidate measurements, training/shadow execution and explicit promotion/rollback |
+| Voice | [Metered model-aware OpenAI/ElevenLabs adapters and Voice Studio controls](VOICE.md), current voices, explicit Realtime migration | Live voice quality and browser/device checks; inbound cloud transcription and alternative transports remain follow-up |
+| Cleanup 1: contracts and documentation | Architecture/agent guidance corrected; module/package description aligned; paid speech reservations added | Complete reconciliation of process-local summaries and persistent accounting across all adapters |
+| Cleanup 3: tool trust boundaries | Fixed endpoints and strict arguments on new interfaces; guidance cannot grant execution; existing Factory gates retained | Full review of the product's broader pre-existing tool surface and tenant authorization |
+| Dependency/platform priority | Patched CodeQL action pinned; [actual CI/container evidence](PLATFORM_EVIDENCE.md) recorded | Pillow upstream patch; SDK/CUDA migration remains deferred as requested |
+
+The comparison utility is the first step toward the policy-replay and specialist
+workbench ideas. It does not retrain, rerun side-effecting tools, or replace the
+current classifier. Factory worker reconstruction after a crash also remains
+future work; queue admission and persistent run reports do not implement it.
 
 ## Start from what already ships
 
@@ -72,9 +97,9 @@ not establish account access or successful live integration.
 
 | Family | 1.1 target | Status in this branch |
 | --- | --- | --- |
-| OpenAI frontier | `gpt-6.3-astra` | Confirmed target; transport, accounting, and default migration still to implement |
-| OpenAI daily driver | `gpt-6.2-sol` | Confirmed target; no verified Sol 6.3 listing found in the reviewed catalog |
-| Anthropic daily/frontier | `claude-sonnet-5-6`, `claude-opus-5-6` | Confirmed targets; qualify request settings, usage, and data-handling requirements |
+| OpenAI frontier | `gpt-6.3-astra` | Explicit choice with mocked Responses payload/accounting tests; existing working default preserved |
+| OpenAI daily driver | `gpt-6.2-sol` | Explicit choice; no verified Sol 6.3 listing found in the reviewed catalog |
+| Anthropic daily/frontier | `claude-sonnet-5-6`, `claude-opus-5-6` | Explicit choices with mocked Messages contracts; Opus retention requirements documented and shown in picker |
 | Google frontier | `gemini-4-carbon` | Replaces retired Argon in the default, short alias, and Chat picker |
 | Google alternative | `gemini-4-neon` | Added to catalog and Chat picker, with explicit tier override supported |
 | Lower-cost models | Keep supported Luna/Haiku/Flash-Lite choices; evaluate newer offerings | Do not upgrade every request to a frontier model |
@@ -228,10 +253,10 @@ arbitrary user-generated content intrinsically trusted.
    provider request paths and catalog definitions behind tested adapters. Align
    module manifests, README, AGENTS, architecture, and known-bug lists with current
    behavior. Preserve old command/config compatibility with clear migrations.
-2. **Qualify dependency and GPU profiles.** Split maintenance from SDK, ML, and
-   GPU migrations. Establish tested CPU, existing CUDA 12.8, and newer CUDA
-   profiles, including Python/OS/wheel/GPU architecture/driver compatibility.
-   Derive Windows launcher and install instructions from the same profile data.
+2. **Record platform evidence before dependency and GPU migration.** SDK/ML/CUDA
+   migration is deferred at the operator's request. Preserve actual CI, container
+   and supplied Mac/Windows results in [PLATFORM_EVIDENCE.md](PLATFORM_EVIDENCE.md).
+   Future compatibility work needs Python/OS/wheel/GPU/driver measurements.
 3. **Make the tool trust boundary consistent.** Review the existing broad tool
    surface by effect and exposure. Share schema validation, filesystem/network
    policy, credentials, spend reservation, and audit events across modes. A Git
@@ -246,9 +271,9 @@ Do not copy its broad upper-bound changes without exercising the affected paths.
 The baseline test run also surfaced a Starlette TestClient/httpx deprecation;
 evaluate that with the web/test dependency family rather than suppressing it.
 
-PR #9 remains open. Replace its stale CodeQL action-tag proposal with verified
-current full-commit pins in both SARIF upload steps, then close it as superseded
-once the replacement lands. Keep security fixes separate, retain the minor/patch
+The stale CodeQL proposal in PR #9 is replaced in this branch with verified
+v4.39.7 full-commit pins in both SARIF upload steps. Close it as superseded when
+this replacement is published for review. Keep security fixes separate, retain the minor/patch
 groups, and leave Dependabot security extras disabled as requested. Issue #22 and
 the January 3 Pillow reminder remain the current advisory follow-up.
 
@@ -299,3 +324,12 @@ The Carbon/Neon change passed 53 focused tests covering frontier payloads and
 pricing, provider selection, cloud strategy, spend guards, and release policy.
 Critical Ruff checks and diff whitespace checks passed. Provider transports in
 these tests are mocked; the change has not been live-qualified against Google.
+
+The first implemented development batch passed **524 tests, with 5 optional
+model/database checks skipped**, across the CI selection and route/browser-contract
+checks. This includes 14 mocked WebMCP Node contracts and 10 mocked dictation-handler
+cases. Critical Ruff checks, Python compilation and the configured high-severity
+Bandit gate passed. A pre-existing Starlette TestClient/httpx deprecation warning
+remains visible. No paid inference, model training/downloads, browser session or
+GPU benchmark ran during implementation. These results are correctness evidence
+for the tested paths, not live model quality or enterprise throughput evidence.
