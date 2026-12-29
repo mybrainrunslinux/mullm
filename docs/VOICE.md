@@ -8,7 +8,7 @@ download models, or measure voice quality on real hardware.
 
 | Surface | Current behavior |
 | --- | --- |
-| Chat microphone | Browser `SpeechRecognition` / `webkitSpeechRecognition`; the final transcript is currently sent automatically. Browser support and recognition service vary. |
+| Chat microphone | Browser `SpeechRecognition` / `webkitSpeechRecognition`; live words appear in a separate preview, then final words append to the composer for review. Dictation never submits automatically. |
 | Chat read-aloud | Browser `speechSynthesis`, with existing voice/persona controls and chunking. It does not yet use Voice Studio's provider/model selection. |
 | Voice Studio (`/tts`) | Browser voices, local Kokoro, OpenAI, ElevenLabs; single speech files and existing batch export. Provider selection remains explicit, with local Kokoro preferred when available. |
 | Local Kokoro | Existing in-process CPU default or operator-configured sidecar; optional MP3 conversion with ffmpeg. Opening Voice Studio no longer starts a warm-up synthesis. |
@@ -19,6 +19,14 @@ microphone audio or synthesis text to its vendor. muLLM's server-side local-only
 policy cannot govern those browser services. The current server has no general
 audio-file transcription endpoint; selecting OpenAI for Voice Studio does not
 enable OpenAI transcription for the chat microphone.
+
+Chat preserves existing typed text, including edits made while dictation is
+running. If the user switches chats before recognition ends, the transcript stays
+in the preview for manual copying instead of entering another conversation's
+draft. Missing browser support, microphone denial, service errors and empty
+recognition show a visible status while typing remains available. The [browser
+API documentation](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition)
+describes its limited availability and possible server-based recognition.
 
 ## OpenAI migration: January 6, 2027
 
@@ -126,9 +134,9 @@ has stopped billable work.
 
 ## Next inbound and read-aloud work
 
-1. Let users review a microphone transcript before submitting it, with explicit
-   opt-in for hands-free auto-send. Transcripts are untrusted user input and must
-   not acquire extra tool permissions.
+1. Consider an explicit hands-free preference only after draft-first dictation is
+   validated on supported browsers. Transcripts are untrusted user input and
+   must not acquire extra tool permissions; automatic submission is currently off.
 2. Share an explicit read-aloud preference between chat and Voice Studio,
    preserving local-only operation and distinguishing exact narration from
    conversational speech. Test cancellation across chunks before enabling
