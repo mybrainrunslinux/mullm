@@ -2,12 +2,12 @@ name: Pillow release follow-up
 
 on:
   schedule:
-    # 09:17 PST, January 2–9. The script limits this to 2027 and one comment.
-    - cron: "17 17 2-9 1 *"
+    # One check at 09:17 PST on January 3. The script expires after 2027.
+    - cron: "17 17 3 1 *"
   workflow_dispatch:
     inputs:
       post_reminder:
-        description: "Post the reminder (only during the January 2–9, 2027 window)"
+        description: "Post the reminder (only on January 3, 2027)"
         type: boolean
         default: false
 
@@ -25,9 +25,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Install reminder dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pillow-followup-venv"
+          "$RUNNER_TEMP/pillow-followup-venv/bin/python" -m pip install -c constraints.txt -r requirements-maintenance.txt
 
       - name: Check Pillow release and remind the issue owner
         env:
@@ -35,7 +40,7 @@ jobs:
           POST_REMINDER: ${{ github.event_name == 'schedule' || inputs.post_reminder }}
         run: |
           if [[ "$POST_REMINDER" == "true" ]]; then
-            python3 scripts/pillow-followup.py --post
+            "$RUNNER_TEMP/pillow-followup-venv/bin/python" scripts/pillow-followup.py --post
           else
-            python3 scripts/pillow-followup.py
+            "$RUNNER_TEMP/pillow-followup-venv/bin/python" scripts/pillow-followup.py
           fi

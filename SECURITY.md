@@ -19,15 +19,21 @@ third-party integrations.
 - [Tracking issue and owner](https://github.com/mybrainrunslinux/mullm/issues/22)
 - [Published upstream advisory](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9)
 - [Upstream release milestone](https://github.com/python-pillow/Pillow/milestone/67)
-- Next review: **January 2, 2027**. The issue tracks the upgrade, validation, and
+- Next review: **January 3, 2027**. The issue tracks the upgrade, validation, and
   confirmation that the merged security workflow passes.
 
-The GitHub reminder workflow mentions the issue owner on January 2, around
-09:17 America/Los_Angeles. It retries through January 9 if it has not successfully
-posted, skips a closed issue, and posts at most one reminder. GitHub email
-delivery follows the owner's notification settings. Scheduled workflows only
+The GitHub reminder workflow makes one scheduled check on January 3, 2027, around
+09:17 America/Los_Angeles, and mentions the issue owner. There are no daily retries;
+it skips a closed issue or an existing reminder, and a date guard prevents a
+repeat in future years. GitHub email delivery follows the owner's notification
+settings. Scheduled workflows only
 become active after they are merged into the default branch. Retire this one-off
 workflow when the follow-up is complete.
+
+The reminder uses fixed GitHub and PyPI HTTPS endpoints, refuses redirects, and
+sends its token only to GitHub. API response links and user content are never
+used as network destinations. Its Requests dependency is installed separately
+from the application, under the repository's security constraints.
 
 For future findings, record the affected usage, owner, upstream fix status, and
 next review date. An unresolved advisory must not be represented as a passing

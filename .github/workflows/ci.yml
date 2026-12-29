@@ -35,7 +35,7 @@ jobs:
       - name: Install package and dev tools
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -c constraints.txt -e ".[dev]"
+          python -m pip install -c constraints.txt -r requirements-maintenance.txt -e ".[dev]"
 
       - name: Lint critical path
         run: |
