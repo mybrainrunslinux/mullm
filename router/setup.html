@@ -357,7 +357,7 @@ body.setup-single{background:linear-gradient(180deg,rgba(20,184,166,.08),rgba(8,
 
 <div class="card" id="card-modules">
   <h2>Product Modules <span class="sec-badge">opt-in features</span></h2>
-  <p>You just installed muLLM. Welcome — you're setting it up for the first time. Below are the optional capability layers that extend the core router. <strong>You don't need any of these to start chatting.</strong> Read each one carefully and only enable what you'll actually use — each module installs dependencies and changes the interface. You can always come back and change this later.</p>
+  <p>muLLM includes the core router, coding harness and WebMCP guide. The catalog below also lists optional capabilities and assets. <strong>No optional module is needed to start chatting.</strong> Review each module's requirements before preparing an installation; some require additional dependencies or large downloads.</p>
   <div class="module-grid" id="module-grid">
     <div class="module-card"><div class="module-desc">Loading module manifest...</div></div>
   </div>
@@ -1417,7 +1417,7 @@ async function loadModules() {
       const badgeClass = m.enabled ? 'on' : (m.requires_download ? 'download' : '');
       const badge = m.enabled ? 'enabled' : (m.requires_download ? 'download' : 'available');
       const isRecommended = m.id === 'code' || m.id === 'studio';
-      const action = m.id === 'core'
+      const action = m.installer === 'bundled'
         ? ''
         : `<button class="key-btn test" type="button" onclick="requestModuleInstall('${htmlEscape(m.id)}')">${m.requires_download ? 'PREPARE INSTALL' : 'ENABLE'}</button>`;
       const learn = m.learn_url

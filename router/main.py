@@ -34,11 +34,11 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing, asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 import psutil
-from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile, status
+from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     FileResponse,
@@ -2035,8 +2035,8 @@ async def module_install_create(module_id: str):
     spec = module_by_id(module_id)
     if spec is None:
         raise HTTPException(status_code=404, detail="Unknown module")
-    if spec.id == "core":
-        raise HTTPException(status_code=400, detail="Core is already bundled")
+    if spec.installer == "bundled":
+        raise HTTPException(status_code=400, detail=f"{spec.name} is already bundled")
 
     job = create_job(
         kind=f"module-install:{spec.id}",
@@ -2758,11 +2758,18 @@ async def jobs_get(job_id: str):
 
 
 @app.get("/api/plugins")
-async def plugins_manifest(group: str | None = None):
-    """Return capability manifests for setup, docs, and plugin-aware UI."""
-    from router.plugin_manifest import capability_manifests
-
-    return {"plugins": capability_manifests(group)}
+async def plugins_manifest(
+    group: str | None = None, capability: str | None = None,
+    mode: str | None = None, transport: str | None = None,
+    tag: Annotated[list[str] | None, Query()] = None, limit: int = 100,
+):
+    """Versioned discovery over existing capability groups; no execution."""
+    from router.capability_catalog import capability_catalog
+    try:
+        return capability_catalog(group=group, capability=capability, mode=mode,
+                                  transport=transport, tags=tag or (), limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _route_inventory() -> dict[str, Any]:
